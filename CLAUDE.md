@@ -24,6 +24,9 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
   acción y amarillo solo para notas. Botones **con texto, no iconos sueltos** (los de «i» y flecha no se entendían).
   Las estrellas de 1 a 5 son suyas; la nota sobre 10 es la del público. No mezclarlas.
 
+- Filtro: `cumple` en `public/nucleo.js` vale para la web, la app y el servidor. Lo que no tiene el dato por el que se
+  filtra no pasa. Mientras se arrastra una barra no se repinta la hoja, porque se cortaría el gesto.
+
 ## Servidor
 
 PM2, proceso `que-ver`, puerto 4330. Tras tocar `server.js`, `lib/` o `public/nucleo.js`: `pm2 restart que-ver`.

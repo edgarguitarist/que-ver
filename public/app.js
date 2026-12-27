@@ -1,4 +1,4 @@
-import { enQueVas, normal, segunEp, segunVistas } from './nucleo.js'
+import { cumple, enQueVas, filtroLimpio, normal, segunEp, segunVistas } from './nucleo.js'
 
 // ---------- Conexión: fetch en la web; en la app de Android, el puente nativo (sin límites de red local) ----------
 const nativo = window.Nativo
@@ -77,7 +77,7 @@ async function sincronizar() {
   if (enLinea && (cola.length || datos.items.some((i) => !i.ref && !i.buscado))) setTimeout(sincronizar, 5000)
 }
 async function cargarRecos() {
-  try { recos = await pedir('/api/parati'); guardar('recos', recos) } catch { if (!recos) recos = { error: true } }
+  try { recos = await pedir(`/api/parati?f=${encodeURIComponent(JSON.stringify(f.parati))}`); guardar('recos', recos) } catch { if (!recos) recos = { error: true } }
   pintar()
 }
 
@@ -85,7 +85,10 @@ async function cargarRecos() {
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const ESTADOS = { pendiente: 'Por ver', viendo: 'Viendo', espera: 'Al día', visto: 'Terminados', abandonado: 'Dropeados' }
 const TIPOS = { anime: 'Anime', pelicula: 'Películas', serie: 'Series' }
-const TIEMPOS = [['120', '2 horas'], ['330', 'Una tarde'], ['900', 'Un finde'], ['', 'Sin apuro']]
+// Paradas de la barra de tiempo, en minutos; la última es «sin límite».
+const TIEMPOS = [30, 60, 90, 120, 150, 180, 240, 330, 420, 600, 900, 1200, 1800, 3000, null]
+const APODO = { 120: 'una peli', 330: 'una tarde', 900: 'un fin de semana' }
+const ANIO = [1960, new Date().getFullYear() + 1]
 const duracion = (m) => { m = Math.round(m); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` }
 const titulo = (i) => i.ficha?.titulo ?? i.nota
 const parte = (i, pid) => i.partes.find((p) => p.id === pid)
@@ -133,7 +136,10 @@ const tira = (i, pie, chapa = '') => `<a class="tira" href="${enlace(i)}"><span 
 const chip = (a, v, txt, on, n) => `<button class="chip" data-a="${a}" data-x="${esc(v)}" aria-pressed="${on}">${esc(txt)}${n != null ? `<small>${n}</small>` : ''}</button>`
 
 // ---------- Vistas ----------
-const f = leer('filtros', { tiempo: '330', tipoHoy: '', estado: 'pendiente', tipo: '', cuanto: '', genero: '', sitio: '', orden: 'afin', q: '', tipoR: 'anime' })
+const f = { estado: 'pendiente', orden: 'afin', q: '', tipoR: 'anime', ...leer('filtros', {}) }
+// Cada pantalla recuerda su propio filtro.
+for (const v of ['hoy', 'lista', 'parati']) f[v] = filtroLimpio(f[v] ?? (v === 'hoy' ? { tmax: 330 } : {}))
+let buscaEq = '', todosGen = false, estudio = null
 let salto = 0, resultados = null, buscando = 0, limite = 90
 const vista = () => { const [v, x] = location.hash.slice(1).split('/'); return { v: ['hoy', 'lista', 'parati'].includes(v) ? v : 'hoy', x: x ? decodeURIComponent(x) : null } }
 const porAfin = (a, b) => (b.afin ?? -9) - (a.afin ?? -9)
@@ -142,7 +148,7 @@ const VISTAS = {
   hoy() {
     const it = datos.items
     if (!it.length) return `<section><h1>${cargado || enLinea ? 'Todavía no hay nada anotado' : enLinea === false ? 'No encuentro el servidor' : 'Cargando tu lista…'}</h1><p class="vacio">${enLinea === false ? 'Conéctate a la red de tu casa una primera vez para traer la lista. Mientras tanto puedes anotar: se manda sola después.' : 'Toca «Anotar» para empezar.'}</p></section>`
-    const cabe = it.filter((i) => ['pendiente', 'viendo'].includes(i.estado) && i.minutos > 0 && (!f.tiempo || i.minutos <= +f.tiempo) && (!f.tipoHoy || i.tipo === f.tipoHoy) && (!f.mias || laTengo(i.ficha))).sort(porAfin)
+    const cabe = it.filter((i) => ['pendiente', 'viendo'].includes(i.estado) && i.minutos > 0 && cumple(comoFiltro(i), f.hoy, datos.mias)).sort(porAfin)
     const e = cabe[salto % (cabe.length || 1)]
     const dudas = it.filter((i) => !i.ref && i.buscado), nuevas = it.filter((i) => i.nueva)
     const medias = it.filter((i) => i.estado === 'viendo' && !nuevas.includes(i)).sort((a, b) => b.cambiado - a.cambiado)
@@ -151,14 +157,15 @@ const VISTAS = {
     const anuncios = it.filter((i) => i.anunciada && i.estado !== 'espera' && i.estado !== 'abandonado' && parte(i, i.anunciada).estreno.precision !== 'nada').sort(orden)
     const fila = (t, l, hacer) => (l.length ? `<section><h2>${t}</h2><div class="desliza">${l.slice(0, 30).map(hacer).join('')}</div></section>` : '')
     const conFecha = (i) => { const a = parte(i, i.anunciada), s = parte(i, i.sigue); return a ? tira(i, a.nombre, etiqueta(a)) : tira(i, 'Al día, en emisión', s?.proximo ? `<span class="fecha">Cap. ${s.proximo.n}, ${fecha(s.proximo.en)}</span>` : '') }
-    const filtro = `${TIEMPOS.find(([v]) => v === f.tiempo)[1]}, ${f.tipoHoy ? TIPOS[f.tipoHoy].toLowerCase() : 'de todo'}`
+    const q = f.hoy, mas = activos(q).filter(([k]) => !['tmax', 'tipo'].includes(k)).length
+    const filtro = `${q.tmax == null ? 'Sin apuro' : APODO[q.tmax] ? APODO[q.tmax][0].toUpperCase() + APODO[q.tmax].slice(1) : `Hasta ${duracion(q.tmax)}`}, ${q.tipo ? TIPOS[q.tipo].toLowerCase() : 'de todo'}${mas ? ` y ${cuantas(mas, 'filtro', 'filtros')}` : ''}`
     const x = e?.ficha, sitiosDe = [...incluidas(x)].sort((a, b) => esMia(b) - esMia(a)).slice(0, 2).map((d) => d.n).join(', ')
     return `<div class="hoy"><div class="cartel">${e ? `<picture><source media="(min-width: 820px)" srcset="${esc(x.fondo ?? apaisada(x) ?? '')}">${imagen(grande(x.portada), x.portada).replace('loading="lazy" ', '')}</picture>` : ''}
-      <div class="arriba"><span>Qué ver</span><a class="chip" href="#hoy/filtros">${esc(filtro)}${f.mias ? ', en las mías' : ''}</a></div>
+      <div class="arriba"><span>Qué ver</span><a class="chip" href="#hoy/filtros">${esc(filtro)}</a></div>
       <div class="dentro">${e ? `<h1>${esc(titulo(e))}</h1><p>${esc(medida(e))}${e.tipo === 'pelicula' ? '' : `, ${duracion(e.minutos)} en total`}<br>${[esc(x.generos.slice(0, 2).join(', ')), esc(sitiosDe), nota(x)].filter(Boolean).join(' · ')}</p>
         ${x.sinopsis ? `<p class="resumen" lang="${x.es ? 'es' : 'en'}">${esc(x.sinopsis)}</p>` : ''}
         <div class="tres"><button class="boton si" data-a="empezar" data-u="${esc(e.uid)}">${e.estado === 'viendo' ? 'Seguir' : e.tipo === 'pelicula' ? 'Ver ficha' : 'Empezar'}</button>${e.tipo === 'pelicula' && e.estado !== 'viendo' ? '' : `<a class="boton" href="${enlace(e)}">De qué trata</a>`}${cabe.length > 1 ? '<button class="boton" data-a="otra">Sugerir otra</button>' : ''}</div>`
-        : `<h1>No tienes nada así</h1><p>Prueba con más tiempo${f.mias ? ', con todas las plataformas' : ''} o con otro tipo.</p><div class="tres"><a class="boton si" href="#hoy/filtros">Cambiar filtros</a></div>`}</div></div>
+        : `<h1>No tienes nada así</h1><p>Ningún título de tu lista cumple todo lo que pediste.</p><div class="tres"><a class="boton si" href="#hoy/filtros">Cambiar filtros</a></div>`}</div></div>
       ${fila('Salió algo nuevo de lo que terminaste', nuevas, (i) => tira(i, novedad(i), '<span class="fecha">Nuevo</span>'))}
       ${fila('Sigue viendo', medias, (i) => { const p = parte(i, i.sigue); return tira(i, p ? `${p.nombre}${i.ep ? `, cap. ${i.ep + 1}` : ''}${i.minutos ? `, faltan ${duracion(i.minutos)}` : ''}` : '') })}
       ${fila('Estás esperando', esperas, conFecha)}
@@ -167,33 +174,31 @@ const VISTAS = {
   },
   lista() {
     const t = normal(f.q)
-    const base = datos.items.filter((i) => (!f.tipo || i.tipo === f.tipo) && (!f.sitio || (f.sitio === '*' ? laTengo(i.ficha) : incluidas(i.ficha).some((d) => d.n === f.sitio))) && (!f.genero || i.ficha?.generos.includes(f.genero) || i.ficha?.temas.includes(f.genero))
-      && (!f.cuanto || (i.minutos > 0 && i.minutos <= +f.cuanto) || (!['pendiente', 'viendo'].includes(i.estado) && i.partes.reduce((s, p) => s + (p.eps ?? 0) * (p.min ?? 0), 0) <= +f.cuanto)))
+    const act = activos(f.lista), base = act.length ? datos.items.filter((i) => cumple(comoFiltro(i), f.lista, datos.mias)) : datos.items
     // Se busca por cualquiera de sus nombres (japonés, inglés, sinónimos) y por lo que anotaste.
     const hallados = t ? base.filter((i) => [i.nota, ...(i.ficha?.nombres ?? [])].some((n) => normal(n).includes(t))) : null
     const lista = (hallados ?? base.filter((i) => i.estado === f.estado)).sort({
       afin: porAfin, nuevo: (a, b) => b.creado - a.creado, corto: (a, b) => (a.minutos || 1e9) - (b.minutos || 1e9),
       nota: (a, b) => (b.ficha?.nota ?? 0) - (a.ficha?.nota ?? 0), mia: (a, b) => (b.estrellas ?? 0) - (a.estrellas ?? 0), az: (a, b) => titulo(a).localeCompare(titulo(b), 'es'),
     }[f.orden])
-    const gs = [...new Set(datos.items.flatMap((i) => [...(i.ficha?.generos ?? []), ...(i.ficha?.temas ?? [])]))].map((g) => [g, datos.items.filter((i) => i.ficha?.generos.includes(g) || i.ficha?.temas.includes(g)).length]).filter(([, c]) => c > 2).sort((a, b) => a[0].localeCompare(b[0], 'es'))
     // Con forma de botón: el ancho sigue al texto elegido, no a la opción más larga.
     const sel = (k, nombre, ops) => { const l = ops.find(([v]) => v === f[k])?.[1] ?? nombre; return `<select id="s-${k}" class="chip${f[k] && k !== 'orden' ? ' on' : ''}" data-f="${k}" aria-label="${nombre}" style="width:${Math.min(22, l.length * 0.62 + 4.2)}em">${ops.map(([v, x]) => `<option value="${esc(v)}"${f[k] === v ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>` }
     return `<section><h1>Mi lista</h1></section><section class="busca"><input id="q" class="campo" type="search" data-f="q" placeholder="Buscar por cualquier nombre" aria-label="Buscar en tu lista" value="${esc(f.q)}" autocomplete="off"></section>
       <section style="padding-top:10px"><div class="desliza">${Object.entries(ESTADOS).map(([v, x]) => chip('estado-l', v, x, !t && f.estado === v, base.filter((i) => i.estado === v).length)).join('')}</div>
-      <div class="desliza" style="margin-top:9px">${sel('tipo', 'Tipo', [['', 'Tipo'], ...Object.entries(TIPOS)])}${sel('cuanto', 'Duración', [['', 'Duración'], ...TIEMPOS.slice(0, 3)])}${sel('sitio', 'Plataforma', [['', 'Plataforma'], ['*', 'En las mías'], ...sitios().map(([s, c]) => [s, `${s} (${c})`])])}${sel('genero', 'Género', [['', 'Género'], ...gs.map(([g, c]) => [g, `${g} (${c})`])])}${sel('orden', 'Orden', [['afin', 'Más para ti'], ['corto', 'Más cortos'], ['nota', 'Mejor nota'], ['mia', 'Tus estrellas'], ['nuevo', 'Recién anotados'], ['az', 'A–Z']])}</div>
+      <div class="desliza" style="margin-top:9px">${botonFiltros('lista')}${sel('orden', 'Orden', [['afin', 'Más para ti'], ['corto', 'Más cortos'], ['nota', 'Mejor nota'], ['mia', 'Tus estrellas'], ['nuevo', 'Recién anotados'], ['az', 'A–Z']])}${quitables(act)}</div>
       ${t ? `<p class="suave" style="margin-top:14px">${cuantas(lista.length, 'título', 'títulos')} en toda tu lista</p>` : ''}
       <div class="rejilla" style="margin-top:16px">${lista.slice(0, limite).map(card).join('')}</div>
       ${lista.length > limite ? `<div class="botones"><button class="boton lleno" data-a="mas-lista">Ver ${lista.length - limite} más</button></div>` : ''}
-      ${lista.length ? '' : `<p class="vacio">Nada por aquí${t || f.tipo || f.cuanto || f.sitio || f.genero ? ' con esos filtros' : ' todavía'}.${t ? ' Si no lo tienes, toca «Anotar».' : ''}</p>`}</section>`
+      ${lista.length ? '' : `<p class="vacio">Nada por aquí${t || act.length ? ' con esos filtros' : ' todavía'}.${t ? ' Si no lo tienes, toca «Anotar».' : ''}</p>`}</section>`
   },
   parati() {
     if (!recos) { cargarRecos(); return '<section><h1>Para ti</h1><p class="vacio">Buscando lo que te puede gustar…</p></section>' }
     if (recos.error) return '<section><h1>Para ti</h1><p class="vacio">Hace falta conexión con tu PC para calcular las recomendaciones.</p></section>'
     const l = (recos[f.tipoR] ?? []).filter((r) => !r.fuera), g = recos.gustos[f.tipoR === 'anime' ? 'anime' : 'cine'].slice(0, 6)
     return `<section><h1>Para ti</h1><div class="chips">${Object.entries(TIPOS).map(([v, t]) => chip('tipoR', v, t, f.tipoR === v)).join('')}</div>
+      <div class="desliza" style="margin-top:9px">${botonFiltros('parati')}${quitables(activos(f.parati))}</div>
       ${g.length ? `<p class="suave" style="margin-top:14px;max-width:62ch">Por lo que guardas y calificas, vas por: ${esc(g.join(', '))}.</p>` : ''}</section>
-      <section><div class="recos">${l.map((r) => `<div class="rec"><button data-a="ver-reco" data-x="${r.ref}" aria-label="Ver ${esc(r.titulo)}"><span class="port"><span class="sin">${esc(r.titulo)}</span>${imagen(r.portada)}</span></button><div><h2>${esc(r.titulo)}</h2><p>${[esc(r.eps > 1 ? `${r.eps} caps × ${r.min ?? '?'} min` : r.min ? duracion(r.min) : r.anio ?? ''), nota(r)].filter(Boolean).join(' · ')}</p><p>${esc(r.por ? `Porque tienes ${r.por}` : r.porque.join(', ') || r.generos.slice(0, 3).join(', '))}</p>
-        <div class="botones"><button class="boton si" data-a="reco-si" data-x="${r.ref}">Anotar</button><button class="boton" data-a="reco-no" data-x="${r.ref}">Paso</button></div></div></div>`).join('')}</div></section>`
+      <section>${l.length ? '' : '<p class="vacio">Nada nuevo cumple todo lo que pediste. Prueba con menos filtros.</p>'}<div class="recos">${l.map(filaReco).join('')}</div></section>`
   },
 }
 const duda = (i) => `<div class="duda"><p>Anotaste <b>«${esc(i.nota)}»</b>${i.candidatos?.length ? '. Toca el correcto, si está:' : ' y no encontré ninguna ficha con ese nombre.'}</p>
@@ -228,12 +233,12 @@ function ficha(i) {
         ${p.id === i.sigue && !peli && p.formato !== 'MOVIE' ? `<div class="caps"><button data-a="ep" ${u} data-x="${Math.max(0, i.ep - 1)}" aria-label="Un capítulo menos">−</button><output>${i.ep} de ${max === 999 ? '?' : max}</output><button data-a="ep" ${u} data-x="${Math.min(max, i.ep + 1)}" aria-label="Vi un capítulo más">+</button></div>` : ''}</div>
         ${fut ? etiqueta(p) : `<button class="marca-v" data-a="parte" ${u} data-x="${esc(p.id)}" aria-pressed="${i.vistas.includes(p.id)}" aria-label="${esc(p.nombre)} vista">${ICONO.tilde}</button>`}</li>`
     }).join('')}</ul></section>` : ''}
-    <section style="padding-bottom:30px">${x.equipo.length ? `<p class="suave">${esc(x.equipo.join(', '))}</p>` : ''}${normal(i.nota) !== normal(x.titulo) && normal(i.nota) !== normal(x.original) ? `<p class="suave" style="margin-top:6px">Lo anotaste como «${esc(i.nota)}»</p>` : ''}<div style="margin-top:16px">${quitar}</div></section></div>`
+    ${equipoDe(x)}
+    <section style="padding-bottom:30px">${normal(i.nota) !== normal(x.titulo) && normal(i.nota) !== normal(x.original) ? `<p class="suave">Lo anotaste como «${esc(i.nota)}»</p>` : ''}<div style="margin-top:16px">${quitar}</div></section></div>`
 }
 const fichaReco = (r) => `<div class="ficha">${cartel(r, `<p>${[r.anio, esc(r.eps > 1 ? `${r.eps} caps × ${r.min ?? '?'} min` : r.min ? duracion(r.min) : ''), nota(r)].filter(Boolean).join(' · ')}</p>`)}
   <section style="padding-top:12px"><div class="dos"><button class="boton si" data-a="reco-si" data-x="${r.ref}">Anotar</button>${trailer(r)}<button class="boton" data-a="reco-visto" data-x="${r.ref}">Ya lo vi</button><button class="boton" data-a="reco-no" data-x="${r.ref}">Paso</button></div></section>
-  ${trata(r)}${dondeVerlo(r)}
-  <section style="padding-bottom:30px"><p class="suave">${esc(r.equipo.join(', '))}</p></section></div>`
+  ${trata(r)}${dondeVerlo(r)}${equipoDe(r)}<div style="height:30px"></div></div>`
 
 // Calificar: sale al terminar o dropear algo, y también al tocar las estrellas de la ficha.
 let voto = { uid: null, n: null, texto: '' }
@@ -251,10 +256,68 @@ function preguntarVoto(uid) {
   const i = datos.items.find((z) => z.uid === uid)
   if (i && !i.estrellas && ['visto', 'espera', 'abandonado'].includes(i.estado)) abrirVoto(uid)
 }
-const filtros = () => `<div class="velo"><div class="sube"><h1>¿Cuánto tiempo tienes?</h1><div class="chips">${TIEMPOS.map(([v, t]) => chip('tiempo', v, t, f.tiempo === v)).join('')}</div>
-  <h2 style="margin-top:22px">¿Qué te provoca?</h2><div class="chips">${chip('tipoHoy', '', 'De todo', !f.tipoHoy)}${Object.entries(TIPOS).map(([v, t]) => chip('tipoHoy', v, t, f.tipoHoy === v)).join('')}</div>
-  <h2 style="margin-top:22px">Plataformas</h2><div class="chips">${chip('mias', '', 'Solo en las mías', !!f.mias)}<a class="chip" href="#hoy/plataformas">Elegir cuáles tengo</a></div>
-  <button class="boton si lleno" style="margin-top:24px" data-a="cerrar">Listo</button></div></div>`
+const filaReco = (r) => `<div class="rec"><button data-a="ver-reco" data-x="${r.ref}" aria-label="Ver ${esc(r.titulo)}"><span class="port"><span class="sin">${esc(r.titulo)}</span>${imagen(r.portada)}</span></button><div><h2>${esc(r.titulo)}</h2><p>${[esc(r.eps > 1 ? `${r.eps} caps × ${r.min ?? '?'} min` : r.min ? duracion(r.min) : r.anio ?? ''), nota(r)].filter(Boolean).join(' · ')}</p><p>${esc(r.por ? `Porque tienes ${r.por}` : r.porque.join(', ') || r.generos.slice(0, 3).join(', '))}</p>
+        <div class="botones"><button class="boton si" data-a="reco-si" data-x="${r.ref}">Anotar</button><button class="boton" data-a="reco-no" data-x="${r.ref}">Paso</button></div></div></div>`
+
+// ---------- Filtro ----------
+const total = (i) => i.partes.filter((p) => p.estado !== 'por_estrenar').reduce((s, p) => s + (p.eps ?? p.emitidos ?? 0) * (p.min ?? 0), 0)
+/** Lo pendiente se mide por lo que te falta; lo demás, por lo que dura entero. */
+const comoFiltro = (i) => ({ ...i.ficha, tipo: i.tipo, minutos: ['pendiente', 'viendo'].includes(i.estado) ? i.minutos : total(i) })
+/** Filtros puestos: [clave, texto]. */
+function activos(q) {
+  return [
+    q.tmax != null && ['tmax', `Hasta ${duracion(q.tmax)}`], q.tipo && ['tipo', TIPOS[q.tipo]],
+    q.desde != null && q.hasta != null ? ['anios', `${q.desde} a ${q.hasta}`] : q.desde != null ? ['anios', `Desde ${q.desde}`] : q.hasta != null && ['anios', `Hasta ${q.hasta}`],
+    ...Object.entries(q.gen).map(([g, v]) => [`gen:${g}`, v === 1 ? g : `Sin ${g}`]), ...q.eq.map((e) => [`eq:${e}`, e]),
+    q.sitio && ['sitio', q.sitio === '*' ? 'En las mías' : q.sitio],
+  ].filter(Boolean)
+}
+const quitables = (act) => act.map(([k, t]) => `<button class="chip activo" data-a="quitar" data-x="${esc(k)}" aria-label="Quitar filtro ${esc(t)}">${esc(t)}${ICONO.cerrar}</button>`).join('')
+const botonFiltros = (v) => `<a class="chip" href="#${v}/filtros"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3zm3 5h12v2H6zm3 5h6v2H9z"/></svg>Filtros</a>`
+/** Géneros y nombres que se pueden elegir aquí, con cuántos títulos hay de cada uno. */
+function opciones(v) {
+  if (v === 'parati') return recos?.facetas ?? { gen: [], eq: [] }
+  const l = datos.items.filter((i) => i.ficha && (v === 'lista' || ['pendiente', 'viendo'].includes(i.estado)))
+  const cuenta = (de) => { const m = new Map(); for (const i of l) for (const x of de(i.ficha)) m.set(x, (m.get(x) ?? 0) + 1); return [...m].sort((a, b) => b[1] - a[1]) }
+  return { gen: cuenta((x) => [...x.generos, ...x.temas]), eq: cuenta((x) => x.equipo) }
+}
+function cuantos(v) {
+  if (v === 'parati') return null
+  return datos.items.filter((i) => (v === 'hoy' ? ['pendiente', 'viendo'].includes(i.estado) && i.minutos > 0 : i.estado === f.estado) && cumple(comoFiltro(i), f[v], datos.mias)).length
+}
+const textoTiempo = (m) => (m == null ? 'Sin límite' : `Hasta ${duracion(m)}${APODO[m] ? `, ${APODO[m]}` : ''}`)
+const textoAnios = (q) => (q.desde == null && q.hasta == null ? 'Cualquier año' : q.desde == null ? `Hasta ${q.hasta}` : q.hasta == null ? `Desde ${q.desde}` : q.desde === q.hasta ? `Solo ${q.desde}` : `De ${q.desde} a ${q.hasta}`)
+const textoVer = (v) => { const n = cuantos(v); return n == null ? 'Ver resultados' : n ? `Ver ${cuantas(n, 'título', 'títulos')}` : 'Ninguno cumple todo' }
+function filtros() {
+  const { v } = vista(), q = f[v], o = opciones(v), t = normal(buscaEq)
+  const parada = q.tmax == null ? TIEMPOS.length - 1 : Math.max(0, TIEMPOS.findIndex((m) => m == null || m >= q.tmax))
+  // Lo elegido se queda a la vista aunque no esté entre los más comunes.
+  const gen = [...o.gen].sort((a, b) => !!q.gen[b[0]] - !!q.gen[a[0]]), nGen = todosGen ? gen.length : Math.max(14, Object.keys(q.gen).length)
+  const eq = [...q.eq.map((e) => [e, null]), ...o.eq.filter(([e]) => !q.eq.includes(e) && (t ? normal(e).includes(t) : true)).slice(0, t ? 20 : 10)]
+  const barra = (k, min, max, val, txt) => `<input type="range" id="r-${k}" data-r="${k}" min="${min}" max="${max}" value="${val}" aria-label="${txt}" style="--p:${((val - min) / (max - min)) * 100}%">`
+  return `<div class="velo"><div class="sube filtro"><div class="cab"><h1>Filtros</h1>${activos(q).length ? '<button class="enlace" data-a="limpiar">Quitar todos</button>' : ''}</div>
+    <h2>Tiempo <span id="t-tmax">${textoTiempo(q.tmax)}</span></h2>${barra('tmax', 0, TIEMPOS.length - 1, parada, 'Tiempo máximo')}
+    <h2>Año <span id="t-anios">${textoAnios(q)}</span></h2><div class="dos"><label>Desde${barra('desde', ...ANIO, q.desde ?? ANIO[0], 'Desde el año')}</label><label>Hasta${barra('hasta', ...ANIO, q.hasta ?? ANIO[1], 'Hasta el año')}</label></div>
+    ${v === 'parati' ? '' : `<h2>Tipo</h2><div class="chips">${chip('f-tipo', '', 'De todo', !q.tipo)}${Object.entries(TIPOS).map(([k, x]) => chip('f-tipo', k, x, q.tipo === k)).join('')}</div>`}
+    <h2>Géneros <span>un toque lo pide, dos lo excluyen</span></h2><div class="chips">${gen.slice(0, nGen).map(([g, n]) => `<button class="chip${q.gen[g] === -1 ? ' no' : ''}" data-a="f-gen" data-x="${esc(g)}" aria-pressed="${q.gen[g] === 1}" aria-label="${esc(g)}${q.gen[g] === 1 ? ', pedido' : q.gen[g] === -1 ? ', excluido' : ''}">${esc(g)}<small>${n}</small></button>`).join('')}${gen.length > 14 ? `<button class="chip" data-a="todos-gen">${todosGen ? 'Ver menos' : `Ver los ${gen.length}`}</button>` : ''}</div>
+    <h2>Estudio, director o actor</h2><input id="busca-eq" class="campo" type="search" placeholder="MAPPA, Scorsese…" aria-label="Buscar estudio, director o actor" value="${esc(buscaEq)}" autocomplete="off"><div class="chips">${eq.map(([e, n]) => chip('f-eq', e, e, q.eq.includes(e), n)).join('')}${t && !eq.length ? '<p class="suave">Nadie con ese nombre en esta lista.</p>' : ''}</div>
+    ${v === 'parati' ? '' : `<h2>Plataforma</h2><div class="chips">${chip('f-sitio', '', 'Cualquiera', !q.sitio)}${chip('f-sitio', '*', 'En las mías', q.sitio === '*')}${sitios().slice(0, 8).map(([s, n]) => chip('f-sitio', s, s, q.sitio === s, n)).join('')}<a class="chip" href="#${v}/plataformas">Elegir cuáles tengo</a></div>`}
+    <div class="pegado"><button class="boton si lleno" id="ver-n" data-a="cerrar">${textoVer(v)}</button></div></div></div>`
+}
+
+// ---------- Estudio: lo tuyo y qué más ha hecho ----------
+const rutaEstudio = (e) => `#${vista().v}/estudio:${encodeURIComponent(e)}`
+const equipoDe = (x) => (x.equipo?.length ? `<section><h2>${x.tipo === 'anime' ? 'Estudio' : 'Dirección y reparto'}</h2><div class="chips" style="margin:0">${x.equipo.map((e) => `<a class="chip" href="${rutaEstudio(e)}">${esc(e)}</a>`).join('')}</div></section>` : '')
+function verEstudio(n) {
+  if (estudio?.n !== n) {
+    const e = (estudio = { n, lista: null })
+    pedir(`/api/estudio?n=${encodeURIComponent(n)}`).then((l) => { e.lista = l }, () => { e.lista = []; e.error = true }).then(pintar)
+  }
+  const mios = datos.items.filter((i) => i.ficha?.equipo?.includes(n)).sort((a, b) => (b.estrellas ?? 0) - (a.estrellas ?? 0) || porAfin(a, b)), nuevos = (estudio.lista ?? []).filter((r) => !r.fuera)
+  return `<div class="ficha">${CERRAR}<section><h1 style="margin-right:56px">${esc(n)}</h1></section>
+    ${mios.length ? `<section><h2>En tu lista</h2><div class="rejilla">${mios.map(card).join('')}</div></section>` : ''}
+    <section style="padding-bottom:30px"><h2>${mios.length ? 'Qué más ha hecho' : 'Lo que ha hecho'}</h2>${!estudio.lista ? '<p class="suave">Buscando…</p>' : nuevos.length ? `<div class="recos">${nuevos.map(filaReco).join('')}</div>` : `<p class="suave">${estudio.error ? 'Hace falta conexión con tu PC para buscarlo.' : 'No encontré nada más que no tengas ya.'}</p>`}</section></div>`
+}
 
 const novedad = (i) => (i.caps ? `${i.caps === 1 ? 'Salió 1 capítulo nuevo' : `Salieron ${i.caps} capítulos nuevos`}` : `Ya puedes ver: ${parte(i, i.sigue).nombre}`)
 /** En qué vas, dicho en una frase. */
@@ -328,15 +391,22 @@ function pintar() {
   let d = ''
   if (x === 'plataformas') d = elegirPlataformas()
   else if (x === 'filtros') d = filtros()
+  else if (x?.startsWith('estudio:')) d = verEstudio(x.slice(8))
   else if (x?.startsWith('votar:')) {
     const i = datos.items.find((z) => z.uid === x.slice(6))
     if (i && voto.uid !== i.uid) voto = { uid: i.uid, n: i.estrellas, texto: i.opinion ?? '' }
     d = i ? calificar(i) : ''
   }
   else if (x === '+') d = previaHoja.includes('data-a="anotar"') ? previaHoja : anotar()
-  else if (x?.startsWith('reco:')) { const r = ['anime', 'pelicula', 'serie'].flatMap((t) => recos?.[t] ?? []).find((z) => z.ref === x.slice(5)); d = r ? fichaReco(r) : '' }
+  else if (x?.startsWith('reco:')) { const r = recoDe(x.slice(5)); d = r ? fichaReco(r) : '' }
   else if (x) { const i = datos.items.find((z) => z.uid === x); d = i ? ficha(i) : '' }
-  if (d !== previaHoja) { const y = hoja.scrollTop, misma = hoja.dataset.x === x; hoja.innerHTML = previaHoja = d; hoja.scrollTop = misma ? y : 0; hoja.dataset.x = x ?? '' }
+  if (d !== previaHoja) {
+    const y = hoja.scrollTop, misma = hoja.dataset.x === x, z = hoja.querySelector('.sube')?.scrollTop
+    hoja.innerHTML = previaHoja = d; hoja.scrollTop = misma ? y : 0; hoja.dataset.x = x ?? ''
+    if (misma && z) hoja.querySelector('.sube').scrollTop = z
+    const e = misma && foco && hoja.querySelector(`#${CSS.escape(foco)}`)
+    if (e) { e.focus({ preventScroll: true }); if (cursor != null && e.type !== 'range') e.setSelectionRange?.(cursor, cursor) }
+  }
   hoja.className = x === 'filtros' || x?.startsWith('votar:') ? 'baja' : ''
   if (d && !hoja.open) { hoja.showModal(); document.body.style.overflow = 'hidden' }
   if (!d && hoja.open) { hoja.close(); document.body.style.overflow = '' }
@@ -352,16 +422,27 @@ function avisar(t) { const a = document.getElementById('aviso'); a.textContent =
 const cerrar = () => { location.hash = vista().v }
 
 // ---------- Acciones ----------
-const recoDe = (ref) => ['anime', 'pelicula', 'serie'].flatMap((t) => recos?.[t] ?? []).find((r) => r.ref === ref)
+const recoDe = (ref) => [...['anime', 'pelicula', 'serie'].flatMap((t) => recos?.[t] ?? []), ...(estudio?.lista ?? [])].find((r) => r.ref === ref)
 function anotarReco(ref, estado) {
   const r = recoDe(ref); r.fuera = true
   cambiar('agregar', { uid: id(), nota: r.titulo, tipo: r.tipo, estado, ref, ficha: r })
-  if (vista().x) cerrar(); avisar(estado === 'visto' ? 'Guardado como visto' : 'Anotado')
+  if (vista().x?.startsWith('reco:')) history.back()
+  avisar(estado === 'visto' ? 'Guardado como visto' : 'Anotado')
+}
+/** Cambia el filtro de la pantalla actual. «Para ti» lo calcula la PC; el resto, el propio teléfono. */
+function filtrar(cambio) {
+  const { v } = vista()
+  cambio(f[v]); salto = 0; limite = 90
+  if (v === 'parati') { clearTimeout(filtrar.reloj); filtrar.reloj = setTimeout(cargarRecos, 350) }
 }
 const HACER = {
-  mias: () => { f.mias = !f.mias; salto = 0; if (f.mias && !datos.mias?.length) location.hash = 'hoy/plataformas' },
   mia: (b) => { const m = datos.mias ?? [], s = b.dataset.x; cambiar('plataformas', { lista: m.includes(s) ? m.filter((z) => z !== s) : [...m, s] }) },
-  tiempo: (b) => { f.tiempo = b.dataset.x; salto = 0 }, tipoHoy: (b) => { f.tipoHoy = b.dataset.x; salto = 0 }, otra: () => { salto++ },
+  'f-tipo': (b) => filtrar((q) => { q.tipo = b.dataset.x }), 'f-sitio': (b) => { if (b.dataset.x === '*' && !datos.mias?.length) location.hash = `${vista().v}/plataformas`; filtrar((q) => { q.sitio = b.dataset.x }) },
+  'f-gen': (b) => filtrar((q) => { const g = b.dataset.x, v = { 1: -1, [-1]: 0 }[q.gen[g]] ?? 1; if (v) q.gen[g] = v; else delete q.gen[g] }),
+  'f-eq': (b) => filtrar((q) => { const e = b.dataset.x; q.eq = q.eq.includes(e) ? q.eq.filter((x) => x !== e) : [...q.eq, e] }),
+  'todos-gen': () => { todosGen = !todosGen }, limpiar: () => { buscaEq = ''; f[vista().v] = filtroLimpio(null); filtrar(() => {}) },
+  quitar: (b) => filtrar((q) => { const [k, x] = b.dataset.x.split(/:(.*)/); if (k === 'gen') delete q.gen[x]; else if (k === 'eq') q.eq = q.eq.filter((e) => e !== x); else if (k === 'anios') q.desde = q.hasta = null; else q[k] = k === 'tmax' ? null : '' }),
+  otra: () => { salto++ },
   'estado-l': (b) => { f.estado = b.dataset.x; f.q = ''; limite = 90 }, tipoR: (b) => { f.tipoR = b.dataset.x }, 'mas-lista': () => { limite += 120 },
   empezar: (b) => { const i = datos.items.find((z) => z.uid === b.dataset.u); if (i.tipo !== 'pelicula' && i.estado === 'pendiente') cambiar('estado', { uid: i.uid, estado: 'viendo' }); location.hash = `hoy/${encodeURIComponent(i.uid)}` },
   votar: (b) => abrirVoto(b.dataset.u, +b.dataset.x), estrella: (b) => { voto.n = +b.dataset.x }, volver: () => { history.back(); return false },
@@ -387,10 +468,10 @@ const HACER = {
   },
   'ver-reco': (b) => {
     const r = recoDe(b.dataset.x)
-    location.hash = `parati/reco:${r.ref}`
+    location.hash = `${vista().v}/reco:${r.ref}`
     if (r.donde === undefined && !r.sinDonde) r.buscando = true, pedir(`/api/donde?ref=${r.ref}`).then((d) => Object.assign(r, d), () => { r.sinDonde = true }).then(pintar)
   }, 'reco-si': (b) => anotarReco(b.dataset.x, 'pendiente'), 'reco-visto': (b) => anotarReco(b.dataset.x, 'visto'),
-  'reco-no': (b) => { recoDe(b.dataset.x).fuera = true; cambiar('descartar', { ref: b.dataset.x }); if (vista().x) cerrar() },
+  'reco-no': (b) => { recoDe(b.dataset.x).fuera = true; cambiar('descartar', { ref: b.dataset.x }); if (vista().x?.startsWith('reco:')) history.back() },
   servidor: () => { const d = prompt('Dirección de tu PC en la red', nativo.servidor()); if (d?.trim()) { nativo.ponerServidor(d.trim()); sincronizar() } },
 }
 const marcar = (b) => b.parentElement.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', c === b))
@@ -416,11 +497,28 @@ document.addEventListener('submit', (e) => {
   cerrar(); avisar(enLinea === false ? 'Anotado. Se manda cuando vuelvas a tu red' : 'Anotado, busco su ficha')
 })
 document.addEventListener('input', (e) => {
+  if (e.target.id === 'busca-eq') { buscaEq = e.target.value; pintar() }
+  // Mientras se arrastra la barra solo cambian los textos: volver a pintarla cortaría el gesto.
+  if (e.target.dataset.r) { moverBarra(e.target); return }
   if (e.target.id === 'opinion') voto.texto = e.target.value
   if (e.target.id === 'nota') { nuevo.nota = e.target.value; buscarNuevo() }
   const k = e.target.dataset.f
   if (k) { f[k] = e.target.value; limite = 90; guardar('filtros', { ...f, q: '' }); pintar() }
 })
+function moverBarra(b) {
+  const { v } = vista(), q = f[v], n = +b.value, k = b.dataset.r
+  if (k === 'tmax') q.tmax = TIEMPOS[n]
+  else {
+    q[k] = n === ANIO[k === 'desde' ? 0 : 1] ? null : n
+    // Si se cruzan, el otro extremo acompaña.
+    const otro = k === 'desde' ? 'hasta' : 'desde', o = document.getElementById(`r-${otro}`)
+    if (k === 'desde' ? n > +o.value : n < +o.value) { o.value = n; q[otro] = n; llenar(o) }
+  }
+  llenar(b)
+  document.getElementById('t-tmax').textContent = textoTiempo(q.tmax); document.getElementById('t-anios').textContent = textoAnios(q); document.getElementById('ver-n').textContent = textoVer(v)
+}
+const llenar = (b) => b.style.setProperty('--p', `${((b.value - b.min) / (b.max - b.min)) * 100}%`)
+document.addEventListener('change', (e) => { if (e.target.dataset.r) { filtrar(() => {}); guardar('filtros', { ...f, q: '' }); pintar() } })
 hoja.addEventListener('cancel', (e) => { e.preventDefault(); cerrar() })
 hoja.addEventListener('click', (e) => { if (e.target === hoja || e.target.classList.contains('velo')) cerrar() })
 let vistaPrevia = vista().v

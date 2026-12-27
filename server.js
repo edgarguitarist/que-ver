@@ -5,7 +5,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import * as F from './lib/fuentes.js'
-import { elegir, enQueVas, leerNota, normal, perfil, pesoGusto, puntuar, segunEp, segunVistas } from './public/nucleo.js'
+import { cumple, elegir, enQueVas, filtroLimpio, leerNota, normal, perfil, pesoGusto, puntuar, segunEp, segunVistas } from './public/nucleo.js'
 
 const AQUI = import.meta.dirname
 const PUERTO = Number(process.env.PUERTO ?? 4330)
@@ -280,9 +280,8 @@ const perfilActual = (items) => Object.fromEntries(['anime', 'cine'].map((m) => 
   catalogo().filter((f) => mundo(f) === m),
 )]))
 
-let recos = null, recosAl = 0
-function paraTi() {
-  if (recos && Date.now() - recosAl < 6e5) return recos
+/** Lo que no tienes anotado ni descartaste, puntuado según tus gustos. */
+function puntuarNuevos(fuente, esContinuacion = (f) => (f.saga ?? []).some((s) => s.r === 'PREQUEL')) {
   const { items } = estadoCompleto(), p = perfilActual(items)
   const mios = new Set(items.flatMap((i) => (i.ref ? (i.ref.startsWith('a') ? saga(i.ref).refs : [i.ref]) : [])))
   const fuera = new Set(sql('SELECT ref FROM descartes').all().map((r) => r.ref))
@@ -293,14 +292,38 @@ function paraTi() {
     const max = Math.max(1, ...rs.map(([, r]) => r))
     for (const [ref, r] of rs) { const e = eco.get(ref) ?? { s: 0, de: null, m: 0 }; const x = w * (r / max); e.s += x; if (x > e.m) { e.m = x; e.de = i.ficha.titulo } eco.set(ref, e) }
   }
-  const lista = catalogo().filter((f) => !mios.has(f.ref) && !fuera.has(f.ref) && !f.adulto && !(f.saga ?? []).some((s) => s.r === 'PREQUEL')).map((f) => {
+  return fuente.filter((f) => !mios.has(f.ref) && !fuera.has(f.ref) && !f.adulto && f.estado !== 'cancelada' && !esContinuacion(f)).map((f) => {
     const { puntos, porque } = puntuar(f, p[mundo(f)]), e = eco.get(f.ref)
-    return { ...breve(f), puntos: puntos + (e ? 1.2 * Math.tanh(e.s) : 0), porque, por: e?.m > 0.3 ? e.de : null }
+    return { ...breve(f), minutos: (f.tipo === 'pelicula' ? 1 : f.eps ?? 0) * (f.min ?? 0), puntos: puntos + (e ? 1.2 * Math.tanh(e.s) : 0), porque, por: e?.m > 0.3 ? e.de : null }
   }).sort((a, b) => b.puntos - a.puntos)
-  const de = (t, n) => lista.filter((f) => f.tipo === t).slice(0, n)
-  const top = (m) => [...p[m]].filter(([r, x]) => x > 0 && !r.startsWith('d:')).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([r]) => r.slice(2))
-  recosAl = Date.now()
-  return (recos = { anime: de('anime', 40), pelicula: de('pelicula', 40), serie: de('serie', 24), gustos: { anime: top('anime'), cine: top('cine') } })
+}
+let recos = null, recosAl = 0
+function paraTi(q) {
+  if (!recos || Date.now() - recosAl > 6e5) {
+    const p = perfilActual(estadoCompleto().items)
+    const top = (m) => [...p[m]].filter(([r, x]) => x > 0 && !r.startsWith('d:')).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([r]) => r.slice(2))
+    recos = { lista: puntuarNuevos(catalogo()), gustos: { anime: top('anime'), cine: top('cine') } }
+    recosAl = Date.now()
+  }
+  const pasan = recos.lista.filter((f) => cumple(f, q)), de = (t, n) => pasan.filter((f) => f.tipo === t).slice(0, n)
+  return { anime: de('anime', 40), pelicula: de('pelicula', 40), serie: de('serie', 24), gustos: recos.gustos, facetas: facetas(recos.lista) }
+}
+/** Qué géneros y nombres se pueden elegir en el filtro, con cuántos títulos tiene cada uno. */
+function facetas(lista) {
+  const cuenta = (de, min) => { const m = new Map(); for (const f of lista) for (const x of de(f)) m.set(x, (m.get(x) ?? 0) + 1); return [...m].filter(([, n]) => n >= min).sort((a, b) => b[1] - a[1]) }
+  return { gen: cuenta((f) => [...f.generos, ...f.temas], 3), eq: cuenta((f) => f.equipo, 2).slice(0, 600) }
+}
+// Un estudio no estrena a diario: se recuerda una semana.
+const estudios = new Map()
+async function deEstudio(nombre) {
+  const esAnime = [...fichas.values(), ...catalogo()].some((f) => f.tipo === 'anime' && f.equipo?.includes(nombre))
+  if (esAnime && !(estudios.get(nombre)?.al > Date.now() - 7 * DIA)) {
+    if (estudios.size > 200) estudios.clear()
+    estudios.set(nombre, { al: Date.now(), obras: await F.obrasDeEstudio(nombre) })
+  }
+  const todas = new Map([...catalogo().filter((f) => f.equipo.includes(nombre)), ...(estudios.get(nombre)?.obras ?? [])].map((f) => [f.ref, f]))
+  // Si el estudio tomó la serie ya empezada (MAPPA con Attack on Titan), se muestra desde donde entró.
+  return puntuarNuevos([...todas.values()], (f) => (f.saga ?? []).some((s) => s.r === 'PREQUEL' && todas.has(s.ref))).slice(0, 60)
 }
 
 // ---------- Puesta al día ----------
@@ -380,7 +403,8 @@ export const servidor = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/revisar') { await cuerpoDe(req); revisar({ fuerza: true }); return responder(req, res, 202, { ok: true }) }
     if (req.method !== 'GET') return responder(req, res, 405, { error: 'Método no permitido' })
     if (url.pathname === '/api/estado') return responder(req, res, 200, estadoCompleto())
-    if (url.pathname === '/api/parati') return responder(req, res, 200, paraTi())
+    if (url.pathname === '/api/parati') return responder(req, res, 200, paraTi(filtroLimpio(JSON.parse(url.searchParams.get('f') ?? '{}'))))
+    if (url.pathname === '/api/estudio') return responder(req, res, 200, await deEstudio(texto(url.searchParams.get('n'), 120)))
     // Lo que la app avisa con una notificación. La clave cambia con cada capítulo: así no repite avisos.
     if (url.pathname === '/api/novedades') {
       return responder(req, res, 200, estadoCompleto().items.filter((i) => i.nueva).map((i) => {
@@ -389,7 +413,7 @@ export const servidor = http.createServer(async (req, res) => {
       }))
     }
     if (url.pathname === '/api/donde') {
-      const f = fichas.get(url.searchParams.get('ref')) ?? catalogo().find((x) => x.ref === url.searchParams.get('ref'))
+      const f = fichas.get(url.searchParams.get('ref')) ?? catalogo().find((x) => x.ref === url.searchParams.get('ref')) ?? [...estudios.values()].flatMap((e) => e.obras).find((x) => x.ref === url.searchParams.get('ref'))
       if (!f) return responder(req, res, 404, { error: 'No conozco ese título' })
       if (!donde.has(f.ref)) await mirarDonde(f)
       return responder(req, res, 200, enEspanol(donde.get(f.ref)) ?? { sinDonde: true })

@@ -122,6 +122,29 @@ export function segunEp(partes, vistas, n) {
   return n > 0 && p?.estado === 'en_emision' && n >= (p.emitidos ?? Infinity) ? 'visto' : n > 0 ? 'viendo' : segunVistas(partes, vistas)
 }
 
+// ---------- Filtro ----------
+/** Deja solo valores utilizables: el filtro llega de una dirección web o de una versión anterior de la app. */
+export function filtroLimpio(q) {
+  const num = (x) => (Number.isFinite(x) ? x : null)
+  return {
+    tmax: num(q?.tmax), desde: num(q?.desde), hasta: num(q?.hasta), tipo: typeof q?.tipo === 'string' ? q.tipo : '', sitio: typeof q?.sitio === 'string' ? q.sitio : '',
+    gen: Object.fromEntries(Object.entries(q?.gen ?? {}).filter(([, v]) => v === 1 || v === -1)), eq: Array.isArray(q?.eq) ? q.eq.filter((x) => typeof x === 'string') : [],
+  }
+}
+/**
+ * x: { minutos, anio, tipo, generos, temas, equipo, donde }. Los géneros pedidos se exigen todos y basta uno excluido
+ * para descartar; de los estudios vale cualquiera. Lo que no tiene el dato por el que se filtra no pasa.
+ */
+export function cumple(x, q, mias = []) {
+  const g = [...(x.generos ?? []), ...(x.temas ?? [])]
+  return (!q.tipo || x.tipo === q.tipo)
+    && (q.tmax == null || (x.minutos > 0 && x.minutos <= q.tmax))
+    && (q.desde == null || x.anio >= q.desde) && (q.hasta == null || (x.anio > 0 && x.anio <= q.hasta))
+    && Object.entries(q.gen).every(([k, v]) => g.includes(k) === (v === 1))
+    && (!q.eq.length || q.eq.some((e) => (x.equipo ?? []).includes(e)))
+    && (!q.sitio || (x.donde ?? []).some((d) => (q.sitio === '*' ? d.modo === 'gratis' || (d.modo === 'incluido' && mias.includes(d.n)) : d.n === q.sitio && ['incluido', 'gratis'].includes(d.modo))))
+}
+
 // ---------- Gustos ----------
 /** Cuánto dice de tus gustos cada título. Anotarlo ya es interés; terminarlo, algo más; tu voto manda. */
 export function pesoGusto({ estrellas, estado }) {
