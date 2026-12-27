@@ -43,6 +43,10 @@ section > h1 { margin-top: calc(8px + var(--arriba)); }
 .chip[aria-pressed=true], .chip.mia { background: var(--tinta); color: var(--fondo); font-weight: 700; }
 .desliza { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--lado)); padding-inline: var(--lado); }
 .desliza::-webkit-scrollbar { display: none; }
+/* Anime, películas o series: una sola pieza, para no confundirla con los estados de debajo. */
+.tipos { display: grid; grid-template-columns: repeat(4, auto); max-width: 520px; background: var(--caja2); border-radius: 99px; }
+.tipos .chip { justify-content: center; padding-inline: 6px; background: none; }
+.tipos .chip[aria-pressed=true] { background: var(--tinta); }
 select.chip { appearance: none; border: 0; padding-right: 32px; background: var(--caja2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='m1 1 4 4 4-4' fill='none' stroke='%23a3a4ad' stroke-width='1.600'/%3E%3C/svg%3E") no-repeat right 13px center/10px; text-overflow: ellipsis; }
 select.chip.on { background-color: var(--tinta); color: var(--fondo); font-weight: 700; }
 option { background: var(--caja2); color: var(--tinta); }
@@ -101,7 +105,7 @@ section > h2 { margin-bottom: 11px; }
 .rec h2 { font-size: 17px; line-height: 1.2; }
 .rec p { font-size: 14px; color: var(--suave); margin-top: 4px; line-height: 1.35; }
 .rec .botones { margin-top: 10px; gap: 8px; }
-.rec .boton { min-height: 44px; font-size: 14px; padding: 8px 16px; border-radius: 11px; }
+.rec .boton { min-height: 44px; font-size: 14px; padding: 8px 12px; border-radius: 11px; }
 .rec > button { width: 100%; }
 
 /* Ficha */

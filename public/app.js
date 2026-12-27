@@ -71,7 +71,8 @@ async function sincronizar() {
     cola = cola.filter((c) => !mandadas.has(c.id) || repetir.has(c.id))
     datos = { items: r.items, revisado: r.revisado, mias: r.mias, pais: r.pais, ahora: Date.now() }
     cola.filter((c) => !mandadas.has(c.id)).forEach(aplicarLocal)
-    if (van.length) { recos = null; if (vista().v === 'parati') cargarRecos() }
+    // Estando en «Para ti» se deja lo que hay hasta tener lo nuevo: vaciarla te devolvía al principio en cada toque.
+    if (van.length) { if (vista().v === 'parati') cargarRecos(); else recos = null }
     enLinea = true; cargado = true
     guardarCola(); guardar('datos', datos)
   } catch (e) { enLinea = false; if (!cargado) console.warn(e) } finally { mandando = false }
@@ -188,8 +189,9 @@ const VISTAS = {
     // Con forma de botón: el ancho sigue al texto elegido, no a la opción más larga.
     const sel = (k, nombre, ops) => { const l = ops.find(([v]) => v === f[k])?.[1] ?? nombre; return `<select id="s-${k}" class="chip${f[k] && k !== 'orden' ? ' on' : ''}" data-f="${k}" aria-label="${nombre}" style="width:${Math.min(22, l.length * 0.62 + 4.2)}em">${ops.map(([v, x]) => `<option value="${esc(v)}"${f[k] === v ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>` }
     return `<section><h1>Mi lista</h1></section><section class="busca"><input id="q" class="campo" type="search" data-f="q" placeholder="Buscar por cualquier nombre" aria-label="Buscar en tu lista" value="${esc(f.q)}" autocomplete="off"></section>
-      <section style="padding-top:10px"><div class="desliza">${Object.entries(ESTADOS).map(([v, x]) => chip('estado-l', v, x, !t && f.estado === v, base.filter((i) => i.estado === v).length)).join('')}</div>
-      <div class="desliza" style="margin-top:9px">${botonFiltros('lista')}${sel('orden', 'Orden', [['afin', 'Más para ti'], ['corto', 'Más cortos'], ['nota', 'Mejor nota'], ['mia', 'Tus estrellas'], ['nuevo', 'Recién anotados'], ['az', 'A–Z']])}${quitables(act)}</div>
+      <section style="padding-top:10px"><div class="tipos" role="group" aria-label="Tipo">${Object.entries({ '': 'Todos', ...TIPOS }).map(([v, x]) => chip('f-tipo', v, x, f.lista.tipo === v)).join('')}</div>
+      <div class="desliza" style="margin-top:9px">${Object.entries(ESTADOS).map(([v, x]) => chip('estado-l', v, x, !t && f.estado === v, base.filter((i) => i.estado === v).length)).join('')}</div>
+      <div class="desliza" style="margin-top:9px">${botonFiltros('lista')}${sel('orden', 'Orden', [['afin', 'Más para ti'], ['corto', 'Más cortos'], ['nota', 'Mejor nota'], ['mia', 'Tus estrellas'], ['nuevo', 'Recién anotados'], ['az', 'A–Z']])}${quitables(act.filter(([k]) => k !== 'tipo'))}</div>
       ${t ? `<p class="suave" style="margin-top:14px">${cuantas(lista.length, 'título', 'títulos')} en toda tu lista</p>` : ''}
       <div class="rejilla" style="margin-top:16px">${lista.slice(0, limite).map(card).join('')}</div>
       ${lista.length > limite ? `<div class="botones"><button class="boton lleno" data-a="mas-lista">Ver ${lista.length - limite} más</button></div>` : ''}
@@ -275,7 +277,7 @@ function preguntarVoto(uid) {
   if (i && !i.estrellas && ['visto', 'espera', 'abandonado'].includes(i.estado)) abrirVoto(uid)
 }
 const filaReco = (r) => `<div class="rec"><button data-a="ver-reco" data-x="${r.ref}" aria-label="Ver ${esc(r.titulo)}"><span class="port"><span class="sin">${esc(r.titulo)}</span>${imagen(r.portada)}</span></button><div><h2>${esc(r.titulo)}</h2><p>${[esc(r.eps > 1 ? `${r.eps} caps × ${r.min ?? '?'} min` : r.min ? duracion(r.min) : r.anio ?? ''), nota(r)].filter(Boolean).join(' · ')}</p><p>${esc(r.por ? `Porque tienes ${r.por}` : r.porque.join(', ') || r.generos.slice(0, 3).join(', '))}</p>
-        <div class="botones"><button class="boton si" data-a="reco-si" data-x="${r.ref}">Anotar</button><button class="boton" data-a="reco-no" data-x="${r.ref}">Paso</button></div></div></div>`
+        <div class="botones"><button class="boton si" data-a="reco-si" data-x="${r.ref}">Anotar</button><button class="boton" data-a="reco-visto" data-x="${r.ref}">Ya lo vi</button><button class="boton" data-a="reco-no" data-x="${r.ref}">Paso</button></div></div></div>`
 
 // ---------- Filtro ----------
 const total = (i) => i.partes.filter((p) => p.estado !== 'por_estrenar').reduce((s, p) => s + (p.eps ?? p.emitidos ?? 0) * (p.min ?? 0), 0)
@@ -476,10 +478,11 @@ const cerrar = () => { location.hash = vista().v }
 // ---------- Acciones ----------
 const recoDe = (ref) => [...['anime', 'pelicula', 'serie'].flatMap((t) => recos?.[t] ?? []), ...(estudio?.lista ?? [])].find((r) => r.ref === ref)
 function anotarReco(ref, estado) {
-  const r = recoDe(ref); r.fuera = true
-  cambiar('agregar', { uid: id(), nota: r.titulo, tipo: r.tipo, estado, ref, ficha: r })
-  if (vista().x?.startsWith('reco:')) history.back()
+  const r = recoDe(ref), uid = id(), enHoja = vista().x?.startsWith('reco:'); r.fuera = true
+  cambiar('agregar', { uid, nota: r.titulo, tipo: r.tipo, estado, ref, ficha: r })
   avisar(estado === 'visto' ? 'Guardado como visto' : 'Anotado')
+  // Lo visto se califica enseguida. La hoja de calificar ocupa el lugar de la ficha, para que al cerrarla vuelvas a la lista.
+  if (estado === 'visto') { if (enHoja) history.replaceState(null, '', `#${vista().v}`); abrirVoto(uid) } else if (enHoja) history.back()
 }
 /** Cambia el filtro de la pantalla actual. «Para ti» lo calcula la PC; el resto, el propio teléfono. */
 function filtrar(cambio) {
