@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1a0f13">
+  <title>Qué ver</title>
+  <link rel="icon" href="icono.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+  <header class="barra">
+    <a class="marca" href="#hoy"><img src="icono.svg" alt="" width="28" height="28">Qué ver</a>
+    <nav aria-label="Secciones">
+      <a href="#hoy" data-v="hoy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Hoy</a>
+      <a href="#lista" data-v="lista"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v7H4zM14 4h6v7h-6zM4 13h6v7H4zM14 13h6v7h-6z"/></svg>Mi lista</a>
+      <a href="#parati" data-v="parati"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5 4.2 12.8a5 5 0 0 1 7.1-7l.7.7.7-.7a5 5 0 0 1 7.1 7z"/></svg>Para ti</a>
+    </nav>
+    <button class="mas" data-a="abrir-agregar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg><span>Anotar</span></button>
+  </header>
+  <main id="app" tabindex="-1"></main>
+  <footer id="pie"></footer>
+  <dialog id="hoja" aria-label="Ficha"></dialog>
+  <div id="aviso" role="status" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

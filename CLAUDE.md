@@ -1,0 +1,37 @@
+# Qué ver
+
+Inventario de animes, películas y series de Edgar. Qué hace y cómo está armado: `README.md`.
+
+## Reglas que no se ven en el código
+
+- **Nada entra identificado sin una ficha real y un parecido claro** (`elegir` en `public/nucleo.js`). Ante la duda se
+  pregunta. Edgar lo pidió expresamente (26-dic-2026): «que haya fiabilidad de que lo que yo agregué realmente existe».
+  Todo cruce malo que aparezca se añade como caso a `lib/nucleo.test.js`.
+- **«Visto» se guarda por temporada** (tabla `vistas`), y el estado que se muestra se calcula (`enQueVas`). No añadir un
+  «visto» global: es justo lo que hacía olvidar las temporadas nuevas.
+- La web y la app mandan la misma cola de operaciones a `/api/sync`. Cada una lleva un `id`; repetirla no hace nada.
+  La pantalla las aplica al instante (`LOCAL` en `app.js`) y la respuesta del servidor manda: si cambia una, cambiar la otra.
+- «Dónde verlo» es la API interna de JustWatch para Ecuador. Solo devuelve lo disponible en el país, así que «sin
+  resultado» casi siempre significa que no está. `mismaObra` impide tomar la plataforma de otra obra: el id de IMDb en
+  cine; el título original y el año en anime, y si no, el id de IMDb.
+- El navegador interno de Android puede ser viejo (el del emulador no tiene `Object.groupBy`): probar siempre en la app.
+- AniList permite 30 peticiones por minuto: todo pasa en fila por `anilist()`.
+- **El repo es público.** No versionar `datos/`, `import/keep.json` ni la dirección de la PC (`servidor=` en
+  `android/local.properties`).
+
+## Servidor
+
+PM2, proceso `que-ver`, puerto 4330. Tras tocar `server.js`, `lib/` o `public/nucleo.js`: `pm2 restart que-ver`.
+El resto de `public/` se sirve del disco, pero **la app lleva su propia copia**: un cambio de interfaz también pide release.
+
+## Flujo de trabajo: igual que Clima y Reproductor
+
+Todo cambio terminado se publica, para que llegue al teléfono por el actualizador:
+
+1. Subir `versionCode` y `versionName` en `android/app/build.gradle.kts`.
+2. `npm test` y, en `android/`, `JAVA_HOME="/c/Program Files/Java/jdk-22" ./gradlew assembleRelease`.
+3. Comprobar que la firma es la de la versión anterior (`apksigner verify --print-certs` contra el último de `dist/`).
+4. Probar el APK de release en el emulador sin ventana (AVD `afinador`): primera apertura, anotar sin red y sincronizar.
+5. Commit en `master` con el formato `Qué ver X.Y.Z: qué cambió` y `git push`.
+6. Copiar a `dist/QueVer-X.Y.Z.apk` y `gh release create vX.Y.Z dist/QueVer-X.Y.Z.apk --title "Qué ver X.Y.Z" --notes "…"`
+   con la cuenta `edgarguitarist`.

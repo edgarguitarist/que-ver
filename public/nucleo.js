@@ -1,0 +1,154 @@
+// Lógica pura: parecido entre nombres, temporadas vistas o pendientes, estrenos y gustos. Sin red ni base.
+
+// ---------- Nombres ----------
+export const normal = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  .replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+
+const pares = (s) => {
+  const t = s, m = new Map()
+  for (let i = 0; i < t.length - 1; i++) { const p = t.slice(i, i + 2); m.set(p, (m.get(p) ?? 0) + 1) }
+  return m
+}
+
+/**
+ * 0–1: cuánto se parece lo escrito a un título, por pares de letras en común.
+ * Escribir solo el comienzo del título cuenta como acierto. Al revés no: «Oyasumi Punpun» no es «Oyasumi»,
+ * ni «Vagabond» es una serie que lleva esa palabra en medio (los dos son mangas sin anime).
+ */
+export function parecido(escrito, titulo) {
+  const a = normal(escrito).replace(/ /g, ''), b = normal(titulo).replace(/ /g, '')
+  if (!a || !b) return 0
+  if (a === b) return 1
+  const A = pares(a), B = pares(b)
+  let comun = 0, nA = 0, nB = 0
+  for (const [p, n] of A) { nA += n; comun += Math.min(n, B.get(p) ?? 0) }
+  for (const n of B.values()) nB += n
+  const dice = nA + nB ? (2 * comun) / (nA + nB) : 0
+  const enteras = normal(titulo).startsWith(normal(escrito) + ' ')
+  return (a.length >= 5 && enteras) || (a.length >= 10 && b.startsWith(a)) ? Math.max(dice, 0.9) : dice
+}
+
+/** Separa del texto anotado el año y la temporada: «Zodiac 2007», «Nippon sangoku - temp 2». */
+export function leerNota(texto) {
+  let t = String(texto).trim(), anio = null, temporada = null
+  t = t.replace(/[\s\-–(]*\b(?:temp(?:orada)?|season|t)\.?\s*(\d{1,2})\b\)?/i, (_, n) => { temporada = +n; return ' ' })
+  // El año solo se separa si va al final y queda algo delante («1917» es un título).
+  t = t.replace(/(.+?)[\s\-–(]+(19\d\d|20[0-3]\d)\)?\s*$/, (_, x, y) => { anio = +y; return x })
+  return { titulo: t.replace(/\s+/g, ' ').trim() || String(texto).trim(), anio, temporada }
+}
+
+/**
+ * Ordena candidatos { ref, nombres, anio, votos } por parecido y dice si el primero es seguro.
+ * Seguro = se parece mucho y ningún otro título distinto se le acerca. Si no, decide Edgar.
+ */
+export function elegir(texto, candidatos) {
+  const { titulo, anio } = leerNota(texto)
+  const lista = candidatos.map((c) => {
+    let p = Math.max(0, ...c.nombres.map((n) => Math.max(parecido(titulo, n), parecido(texto, n))))
+    if (anio && c.anio) p += Math.abs(c.anio - anio) <= 1 ? 0.08 : -0.25
+    return { ...c, p }
+  }).sort((a, b) => b.p - a.p || (b.votos ?? 0) - (a.votos ?? 0))
+  const [uno, ...resto] = lista
+  // Las secuelas del primero no son «otro título»: comparten el comienzo del nombre.
+  const rival = resto.find((c) => c.p > 0.6 && !(uno.tipo === 'anime' && c.tipo === 'anime' && mismaSaga(uno, c)))
+  const seguro = !!uno && uno.p >= 0.78 && (!rival || uno.p - rival.p >= 0.08)
+  return { lista, seguro: seguro ? uno : null }
+}
+const mismaSaga = (a, b) => a.nombres.some((x) => b.nombres.some((y) => {
+  const [p, q] = [normal(x), normal(y)].sort((m, n) => m.length - n.length)
+  return p.length >= 4 && q.startsWith(p)
+}))
+
+// ---------- Estrenos ----------
+const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+const ESTACION = {
+  WINTER: ['Invierno', 'ene–mar', 1], SPRING: ['Primavera', 'abr–jun', 4],
+  SUMMER: ['Verano', 'jul–sep', 7], FALL: ['Otoño', 'oct–dic', 10],
+}
+export const estacionDe = (mes) => ['WINTER', 'SPRING', 'SUMMER', 'FALL'][Math.floor((mes - 1) / 3)]
+
+/** { d, m, a, estacion } → etiqueta con la precisión que haya, y `orden` para ordenar (sin fecha, al final). */
+export function etiquetaEstreno({ d, m, a, estacion } = {}) {
+  const est = m ? estacionDe(m) : estacion ?? null
+  if (a && m && d) return { texto: `${d} ${MESES[m - 1]} ${a}`, precision: 'dia', estacion: est, orden: a * 1e4 + m * 100 + d }
+  if (a && m) return { texto: `${MESES[m - 1]} ${a}`, precision: 'mes', estacion: est, orden: a * 1e4 + m * 100 + 50 }
+  if (a && est) return { texto: `${ESTACION[est][0]} ${a} (${ESTACION[est][1]})`, precision: 'estacion', estacion: est, orden: a * 1e4 + (ESTACION[est][2] + 2) * 100 + 60 }
+  if (a) return { texto: String(a), precision: 'anio', estacion: null, orden: a * 1e4 + 1300 }
+  return { texto: 'Sin fecha', precision: 'nada', estacion: null, orden: 99999999 }
+}
+
+// ---------- En qué vas ----------
+/**
+ * partes: temporadas y películas de la saga, en orden:
+ *   { id, nombre, eps, emitidos, min, estado: 'emitida' | 'en_emision' | 'por_estrenar', estreno, proximo: { n, en } }
+ * Marcar algo como visto guarda QUÉ partes se vieron; si luego aparece otra, el título vuelve solo a «a medias».
+ */
+export function enQueVas(item, partes, vistas) {
+  const v = new Set(vistas.map(String))
+  const salidas = partes.filter((p) => p.estado !== 'por_estrenar')
+  const hecha = (p) => v.has(String(p.id))
+  const faltan = salidas.filter((p) => !hecha(p))
+  const algo = salidas.some(hecha)
+  let sigue = faltan[0] ?? null
+  let ep = sigue && item.ep > 0 ? item.ep : 0
+  // Terminó la parte que iba siguiendo por capítulos: cuenta como vista.
+  if (sigue && sigue.estado === 'emitida' && sigue.eps && ep >= sigue.eps) { faltan.shift(); sigue = faltan[0] ?? null; ep = 0 }
+  const anunciada = partes.find((p) => p.estado === 'por_estrenar') ?? null
+  const alDiaEnEmision = sigue?.estado === 'en_emision' && ep > 0 && ep >= (sigue.emitidos ?? 0)
+
+  let estado
+  if (item.estado === 'abandonado') estado = 'abandonado'
+  else if (!partes.length) estado = item.estado
+  else if (alDiaEnEmision) estado = 'espera'
+  else if (!sigue && salidas.length) estado = anunciada ? 'espera' : 'visto'
+  else if (algo || ep > 0 || item.estado === 'viendo' || item.estado === 'visto') estado = salidas.length ? 'viendo' : 'pendiente'
+  else estado = 'pendiente'
+
+  const minutos = faltan.reduce((t, p, i) => t + Math.max(0, (p.eps ?? p.emitidos ?? 0) - (i === 0 ? ep : 0)) * (p.min ?? 0), 0)
+  const falta = faltan.some((p) => !(p.eps ?? p.emitidos) || !p.min)
+  return { estado, sigue: sigue?.id ?? null, ep, anunciada: anunciada?.id ?? null, nueva: algo && !!sigue && !alDiaEnEmision, minutos: falta && !minutos ? null : minutos }
+}
+
+/** Estado que corresponde al marcar o desmarcar temporadas a mano. */
+export const segunVistas = (partes, vistas) => (!vistas.length ? 'pendiente'
+  : partes.every((p) => p.estado === 'por_estrenar' || vistas.includes(p.id)) ? 'visto' : 'viendo')
+
+// ---------- Gustos ----------
+/** Cuánto dice de tus gustos cada título. Anotarlo ya es interés; terminarlo, algo más; tu voto manda. */
+export function pesoGusto({ gusto, estado }) {
+  if (gusto != null) return { 2: 2.5, 1: 1.2, [-1]: -1.8 }[gusto] ?? 0
+  return { visto: 0.6, espera: 0.8, viendo: 0.6, pendiente: 0.35, abandonado: -0.9 }[estado] ?? 0
+}
+
+export function rasgos(f) {
+  const r = (f.generos ?? []).map((g) => `g:${g}`)
+  for (const t of f.temas ?? []) r.push(`t:${t}`)
+  for (const e of f.equipo ?? []) r.push(`e:${e}`)
+  if (f.anio) r.push(`d:${Math.floor(f.anio / 10) * 10}`)
+  return r
+}
+
+/** Peso de cada rasgo: promedio de tus títulos frente a lo que es común en el fondo. Con pocos datos se acerca a 0. */
+export function perfil(mios, fondo) {
+  const suma = new Map(), n = new Map(), base = new Map()
+  let total = 0, abs = 0
+  for (const { ficha, peso } of mios) {
+    total += peso; abs += Math.abs(peso)
+    for (const r of rasgos(ficha)) { suma.set(r, (suma.get(r) ?? 0) + peso); n.set(r, (n.get(r) ?? 0) + 1) }
+  }
+  for (const f of fondo) for (const r of rasgos(f)) base.set(r, (base.get(r) ?? 0) + 1)
+  const p = new Map()
+  if (!abs) return p
+  for (const [r, s] of suma) {
+    const esperado = total * ((base.get(r) ?? 0) + 1) / (fondo.length + 2)
+    p.set(r, ((s - esperado) / Math.sqrt(abs)) * (n.get(r) / (n.get(r) + 2)))
+  }
+  return p
+}
+
+export function puntuar(f, p) {
+  const rs = rasgos(f).map((r) => [r, p.get(r) ?? 0])
+  const puntos = rs.reduce((s, [, x]) => s + x, 0) / Math.sqrt(rs.length || 1) + ((f.nota ?? 65) - 65) / 40
+  const porque = rs.filter(([r, x]) => x > 0.15 && !r.startsWith('d:')).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([r]) => r.slice(2))
+  return { puntos, porque }
+}

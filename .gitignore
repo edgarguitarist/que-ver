@@ -1,0 +1,13 @@
+# Lo personal no se publica: la base y las notas de donde salió.
+datos/
+import/keep.json
+
+dist/
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+.idea/
+*.iml
+.claude/
