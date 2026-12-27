@@ -14,28 +14,47 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 
 fun ajustes(ctx: Context) = ctx.getSharedPreferences("quever", Context.MODE_PRIVATE)
-fun servidor(ctx: Context) = ajustes(ctx).getString("servidor", null) ?: BuildConfig.SERVIDOR
+fun servidor(ctx: Context): String? = ajustes(ctx).getString("servidor", null)
 
-/** Código HTTP y cuerpo; código 0 si no se pudo llegar a la PC. */
-fun pedir(ctx: Context, metodo: String, ruta: String, cuerpo: String): Pair<Int, String> = try {
-    val c = URL(servidor(ctx) + ruta).openConnection() as HttpURLConnection
+/** Cada servidor dice quién es en esta cabecera; si no coincide con el tuyo, no se le manda ni se le cree nada. */
+const val CABECERA = "x-que-ver"
+
+/**
+ * Código HTTP y cuerpo; código 0 si no se pudo llegar a la PC. Con `buscar`, si no responde donde siempre
+ * la busca en el wifi (el router pudo cambiarle la dirección) y repite el pedido.
+ */
+fun pedir(ctx: Context, metodo: String, ruta: String, cuerpo: String, buscar: Boolean = false): Pair<Int, String> {
+    val s = servidor(ctx)
+    val r = s?.let { enviar(ctx, it, metodo, ruta, cuerpo) }
+    if (r != null || !buscar || !Buscar.reencontrar(ctx, s)) return r ?: (0 to "")
+    return servidor(ctx)?.let { enviar(ctx, it, metodo, ruta, cuerpo) } ?: (0 to "")
+}
+
+private fun enviar(ctx: Context, servidor: String, metodo: String, ruta: String, cuerpo: String): Pair<Int, String>? = try {
+    val mio = ajustes(ctx).getString("servidor_id", null)
+    val c = URL(servidor + ruta).openConnection() as HttpURLConnection
     c.requestMethod = metodo
     c.connectTimeout = 4000
     c.readTimeout = 40000
+    if (mio != null) c.setRequestProperty(CABECERA, mio)
     if (metodo == "POST") {
         c.doOutput = true
         c.setRequestProperty("content-type", "application/json")
         c.outputStream.use { it.write(cuerpo.toByteArray()) }
     }
     val codigo = c.responseCode
-    codigo to ((if (codigo < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: "")
+    val texto = (if (codigo < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+    val suyo = c.getHeaderField(CABECERA)
+    // Dirección escrita a mano: se recuerda quién respondió la primera vez.
+    if (suyo != null && mio == null) Buscar.elegir(ctx, servidor, suyo)
+    if (suyo == null || (mio != null && suyo != mio)) null else codigo to texto
 } catch (e: Exception) {
-    0 to ""
+    null
 }
 
 /**
  * Manda lo anotado sin conexión cuando el teléfono vuelve a un wifi, aunque la app esté cerrada.
- * Si ese wifi no es el de casa, Android lo reintenta más tarde. Repetir no duplica: cada cambio lleva su id.
+ * No busca la PC: recorrer cada wifi ajeno desde el segundo plano no corresponde. Si ese wifi no es el de casa, Android lo reintenta más tarde. Repetir no duplica: cada cambio lleva su id.
  */
 class Enviar(ctx: Context, p: WorkerParameters) : Worker(ctx, p) {
     override fun doWork(): Result {

@@ -67,7 +67,7 @@ async function sincronizar() {
     for (const e of r.errores ?? []) avisar(e.error)
     const mandadas = new Set(van.map((c) => c.id))
     cola = cola.filter((c) => !mandadas.has(c.id) || repetir.has(c.id))
-    datos = { items: r.items, revisado: r.revisado, mias: r.mias, ahora: Date.now() }
+    datos = { items: r.items, revisado: r.revisado, mias: r.mias, pais: r.pais, ahora: Date.now() }
     cola.filter((c) => !mandadas.has(c.id)).forEach(aplicarLocal)
     if (van.length) { recos = null; if (vista().v === 'parati') cargarRecos() }
     enLinea = true; cargado = true
@@ -147,7 +147,7 @@ const porAfin = (a, b) => (b.afin ?? -9) - (a.afin ?? -9)
 const VISTAS = {
   hoy() {
     const it = datos.items
-    if (!it.length) return `<section><h1>${cargado || enLinea ? 'Todavía no hay nada anotado' : enLinea === false ? 'No encuentro el servidor' : 'Cargando tu lista…'}</h1><p class="vacio">${enLinea === false ? 'Conéctate a la red de tu casa una primera vez para traer la lista. Mientras tanto puedes anotar: se manda sola después.' : 'Toca «Anotar» para empezar.'}</p></section>`
+    if (!it.length) return `<section><h1>${cargado || enLinea ? 'Todavía no hay nada anotado' : enLinea === false ? 'No encuentro tu PC' : nativo ? 'Buscando tu PC en el wifi…' : 'Cargando tu lista…'}</h1><p class="vacio">${enLinea === false ? 'Tu lista vive en tu PC. Enciéndela con Qué ver funcionando y conecta el teléfono al mismo wifi. Mientras tanto puedes anotar: se manda sola después.' : enLinea ? 'Toca «Anotar» para empezar.' : ''}</p>${nativo && enLinea === false ? '<button class="boton si" data-a="servidor">Buscar mi PC</button>' : ''}</section>`
     const cabe = it.filter((i) => ['pendiente', 'viendo'].includes(i.estado) && i.minutos > 0 && cumple(comoFiltro(i), f.hoy, datos.mias)).sort(porAfin)
     const e = cabe[salto % (cabe.length || 1)]
     const dudas = it.filter((i) => !i.ref && i.buscado), nuevas = it.filter((i) => i.nueva)
@@ -245,7 +245,7 @@ let voto = { uid: null, n: null, texto: '' }
 const calificar = (i) => `<div class="velo con-foto">${imagen(grande(i.ficha?.portada), i.ficha?.portada)}<div class="sube calificar"><h1>¿Qué te pareció?</h1><p class="suave" style="margin-top:6px">${esc(titulo(i))}${i.estado === 'abandonado' ? ', lo dropeaste' : ''}</p>
   ${estrellasDe(voto.n, i.uid, 'estrella')}<p class="palabra" aria-live="polite">${PALABRA[voto.n ?? 0]}</p>
   <label>Una nota para acordarte (opcional)<textarea id="opinion" maxlength="1000" placeholder="Qué te gustó, qué te aburrió…">${esc(voto.texto)}</textarea></label>
-  <button class="boton si lleno" data-a="guardar-voto"${voto.n || i.estrellas ? '' : ' disabled style="opacity:.4"'}>Guardar</button><button class="boton nada lleno" data-a="volver">Ahora no</button></div></div>`
+  <button class="boton si lleno" data-a="guardar-voto"${voto.n || i.estrellas ? '' : ' disabled'}>Guardar</button><button class="boton nada lleno" data-a="volver">Ahora no</button></div></div>`
 function abrirVoto(uid, n) {
   const i = datos.items.find((z) => z.uid === uid)
   voto = { uid, n: n ?? i.estrellas, texto: i.opinion ?? '' }
@@ -342,14 +342,35 @@ function sitios() {
   for (const i of datos.items) for (const d of incluidas(i.ficha)) m.set(d.n, (m.get(d.n) ?? 0) + 1)
   return [...m].sort((a, b) => b[1] - a[1])
 }
-const elegirPlataformas = () => `<div class="ficha">${CERRAR}<section style="padding-top:calc(24px + env(safe-area-inset-top))"><h1 style="margin-right:56px">Mis plataformas</h1><p class="suave" style="margin-top:8px">Marca las que tienes. El número es cuántos títulos de tu lista trae cada una en Ecuador.</p>
+const pais = () => { try { return new Intl.DisplayNames(['es'], { type: 'region' }).of(datos.pais) } catch { return 'tu país' } }
+const elegirPlataformas = () => `<div class="ficha">${CERRAR}<section style="padding-top:calc(24px + env(safe-area-inset-top))"><h1 style="margin-right:56px">Mis plataformas</h1><p class="suave" style="margin-top:8px">Marca las que tienes. El número es cuántos títulos de tu lista trae cada una en ${esc(pais())}.</p>
   <div class="chips">${sitios().map(([s, n]) => chip('mia', s, s, (datos.mias ?? []).includes(s), n)).join('')}</div></section></div>`
 function dondeVerlo(x) {
   const l = [...(incluidas(x).length ? incluidas(x) : x.donde ?? [])].sort((a, b) => esMia(b) - esMia(a))
-  return `<section><h2>Dónde verlo en Ecuador</h2>${l.length ? `<div class="chips" style="margin:0">${l.map((d) => `<a class="chip${esMia(d) ? ' mia' : ''}" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.n)}${MODOS[d.modo] ? `<small>${MODOS[d.modo]}</small>` : ''}</a>`).join('')}</div>`
-    : `<p class="suave">${x.donde === undefined ? (x.sinDonde || !x.buscando ? 'Todavía no lo pude consultar para Ecuador.' : 'Buscando…') : 'No aparece en ninguna plataforma de Ecuador, según JustWatch. Lo vuelvo a mirar cada mes.'}</p>`}${l.length && !laTengo(x) ? '<p class="suave" style="margin-top:8px">En ninguna de las tuyas.</p>' : ''}
+  return `<section><h2>Dónde verlo en ${esc(pais())}</h2>${l.length ? `<div class="chips" style="margin:0">${l.map((d) => `<a class="chip${esMia(d) ? ' mia' : ''}" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.n)}${MODOS[d.modo] ? `<small>${MODOS[d.modo]}</small>` : ''}</a>`).join('')}</div>`
+    : `<p class="suave">${x.donde === undefined ? (x.sinDonde || !x.buscando ? `Todavía no lo pude consultar para ${esc(pais())}.` : 'Buscando…') : `No aparece en ninguna plataforma de ${esc(pais())}, según JustWatch. Lo vuelvo a mirar cada mes.`}</p>`}${l.length && !laTengo(x) ? '<p class="suave" style="margin-top:8px">En ninguna de las tuyas.</p>' : ''}
     ${!l.length && x.enlaces?.length ? `<p class="suave" style="margin:10px 0 8px">Oficiales en otros países (puede que aquí no abran):</p><div class="chips" style="margin:0">${x.enlaces.map(([n, u]) => `<a class="chip" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(n)}</a>`).join('')}</div>` : ''}</section>`
 }
+
+// ---------- Conexión con la PC (solo en la app) ----------
+let pcs = null   // null mientras busca
+function buscarPc() {
+  const id = crypto.randomUUID()
+  pcs = null
+  new Promise((ok, mal) => { esperando.set(id, { ok, mal }); nativo.buscar(id) }).then((t) => { pcs = JSON.parse(t) }, () => { pcs = [] }).then(pintar)
+}
+async function usarPc(url, id = '') {
+  nativo.ponerServidor(url, id); enLinea = null; pintar()
+  // Si había una sincronización a medias, era con la dirección anterior.
+  while (mandando) await new Promise((r) => setTimeout(r, 200))
+  await sincronizar()
+  avisar(enLinea ? 'Conectado con tu PC' : 'Ahí no responde Qué ver')
+}
+const conexion = () => `<div class="ficha">${CERRAR}<section style="padding-top:calc(24px + env(safe-area-inset-top));padding-bottom:30px"><h1 style="margin-right:56px">Conexión con tu PC</h1>
+  <p class="suave" style="margin-top:8px">${enLinea ? `Conectado a ${esc(nativo.servidor())}.` : enLinea === false ? 'Sin conexión ahora mismo.' : 'Conectando…'} Si la dirección cambia, la app la vuelve a encontrar sola.</p>
+  <h2 style="margin-top:26px">En este wifi</h2>${!pcs ? '<p class="suave" role="status">Buscando, tarda unos segundos…</p>' : pcs.length ? `<div class="res">${pcs.map((p, k) => `<button class="pc" data-a="esta-pc" data-x="${k}"><span><b>${esc(p.nombre || 'PC')}</b><small>${esc(p.url.replace('http://', ''))}</small></span><small>${enLinea && p.url === nativo.servidor() ? 'Conectada' : 'Usar esta'}</small></button>`).join('')}</div>` : '<p class="suave">No encontré ninguna. Revisa que la PC esté encendida con Qué ver funcionando, que el teléfono esté en el mismo wifi y que el firewall de la PC permita Node.</p>'}
+  <button class="boton lleno" style="margin-top:14px" data-a="buscar-pc"${pcs ? '' : ' disabled'}>Buscar de nuevo</button>
+  <form data-a="conectar"><h2 style="margin:30px 0 10px">Escribirla a mano</h2><input id="direccion" class="campo" inputmode="url" placeholder="192.168.1.20:4330" aria-label="Dirección de tu PC" autocomplete="off" autocapitalize="off"><button class="boton lleno" style="margin-top:10px">Conectar</button></form></section></div>`
 
 const nuevo = { nota: '', tipo: leer('ultimoTipo', 'anime'), estado: 'pendiente', corrige: null }
 function anotar() {
@@ -390,6 +411,7 @@ function pintar() {
   if (h !== previa) { app.innerHTML = previa = h; if (foco && app.querySelector(`#${CSS.escape(foco)}`)) { const e = document.getElementById(foco); e.focus(); if (cursor != null && e.setSelectionRange) e.setSelectionRange(cursor, cursor) } }
   let d = ''
   if (x === 'plataformas') d = elegirPlataformas()
+  else if (x === 'conexion' && nativo) d = conexion()
   else if (x === 'filtros') d = filtros()
   else if (x?.startsWith('estudio:')) d = verEstudio(x.slice(8))
   else if (x?.startsWith('votar:')) {
@@ -413,9 +435,9 @@ function pintar() {
   if (x && !d && cargado) history.replaceState(null, '', `#${v}`)
   if (x === '+') pintarResultados()
   const pend = cola.length
-  document.getElementById('pie').innerHTML = `<span>${enLinea === false ? 'Sin conexión con tu PC' : enLinea ? 'Al día con tu PC' : 'Conectando…'}${pend ? `, ${cuantas(pend, 'cambio por mandar', 'cambios por mandar')}` : ''}.</span>${datos.revisado ? `<span>Estrenos revisados ${esc(new Date(datos.revisado).toLocaleString('es', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}.</span>` : ''}
+  document.getElementById('pie').innerHTML = `<span>${enLinea === false ? 'Sin conexión con tu PC' : enLinea ? 'Al día con tu PC' : 'Conectando'}${pend ? `, ${cuantas(pend, 'cambio por mandar', 'cambios por mandar')}` : ''}.</span>${datos.revisado ? `<span>Estrenos revisados ${esc(new Date(datos.revisado).toLocaleString('es', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}.</span>` : ''}
     <a class="enlace" href="#${v}/plataformas">Mis plataformas</a>
-    ${nativo ? '<button class="enlace" data-a="servidor">Dirección de tu PC</button>' : '<a class="enlace" href="https://github.com/edgarguitarist/que-ver/releases/latest">Bajar la app para Android</a>'}`
+    ${nativo ? '<button class="enlace" data-a="servidor">Conexión con tu PC</button>' : '<a class="enlace" href="https://github.com/edgarguitarist/que-ver/releases/latest">Bajar la app para Android</a>'}`
 }
 let relojAviso
 function avisar(t) { const a = document.getElementById('aviso'); a.textContent = t; a.classList.add('ver'); clearTimeout(relojAviso); relojAviso = setTimeout(() => a.classList.remove('ver'), 3200) }
@@ -472,7 +494,8 @@ const HACER = {
     if (r.donde === undefined && !r.sinDonde) r.buscando = true, pedir(`/api/donde?ref=${r.ref}`).then((d) => Object.assign(r, d), () => { r.sinDonde = true }).then(pintar)
   }, 'reco-si': (b) => anotarReco(b.dataset.x, 'pendiente'), 'reco-visto': (b) => anotarReco(b.dataset.x, 'visto'),
   'reco-no': (b) => { recoDe(b.dataset.x).fuera = true; cambiar('descartar', { ref: b.dataset.x }); if (vista().x?.startsWith('reco:')) history.back() },
-  servidor: () => { const d = prompt('Dirección de tu PC en la red', nativo.servidor()); if (d?.trim()) { nativo.ponerServidor(d.trim()); sincronizar() } },
+  servidor: () => { location.hash = `${vista().v}/conexion`; buscarPc() }, 'buscar-pc': () => { buscarPc() },
+  'esta-pc': (b) => { const p = pcs[+b.dataset.x]; usarPc(p.url, p.id) },
 }
 const marcar = (b) => b.parentElement.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', c === b))
 document.addEventListener('click', (e) => {
@@ -490,6 +513,7 @@ hoja.addEventListener('click', (e) => {
 })
 document.addEventListener('submit', (e) => {
   e.preventDefault()
+  if (e.target.dataset.a === 'conectar') { const d = document.getElementById('direccion').value.trim(); if (d) usarPc(d); return }
   const nota = nuevo.nota.trim()
   if (!nota) return document.getElementById('nota').focus()
   if (nuevo.corrige) cambiar('renombrar', { uid: nuevo.corrige, nota, tipo: nuevo.tipo || null })

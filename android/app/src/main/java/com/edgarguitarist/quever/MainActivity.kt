@@ -18,6 +18,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -96,10 +97,20 @@ class MainActivity : Activity() {
         fun pedir(id: String, metodo: String, ruta: String, cuerpo: String) {
             if (!ruta.startsWith("/api/")) return
             hilos.execute {
-                val (codigo, texto) = pedir(this@MainActivity, metodo, ruta, cuerpo)
-                runOnUiThread { web.evaluateJavascript("alResponder(${JSONObject.quote(id)},$codigo,${JSONObject.quote(texto)})", null) }
+                val (codigo, texto) = pedir(this@MainActivity, metodo, ruta, cuerpo, buscar = true)
+                responder(id, codigo, texto)
             }
         }
+
+        /** Todas las PC con Qué ver que hay en el wifi, para elegir a mano. */
+        @JavascriptInterface
+        fun buscar(id: String) = hilos.execute {
+            val l = Buscar.todas(this@MainActivity).map { JSONObject().put("url", it.url).put("id", it.id).put("nombre", it.nombre) }
+            responder(id, 200, JSONArray(l).toString())
+        }
+
+        private fun responder(id: String, codigo: Int, texto: String) =
+            runOnUiThread { web.evaluateJavascript("alResponder(${JSONObject.quote(id)},$codigo,${JSONObject.quote(texto)})", null) }
 
         @JavascriptInterface
         fun guardarCola(json: String) {
@@ -107,12 +118,12 @@ class MainActivity : Activity() {
             if (json != "[]") programarEnvio(applicationContext)
         }
 
-        @JavascriptInterface fun servidor() = servidor(this@MainActivity)
+        @JavascriptInterface fun servidor() = servidor(this@MainActivity) ?: ""
 
         @JavascriptInterface
-        fun ponerServidor(s: String) {
+        fun ponerServidor(s: String, id: String) {
             val limpio = s.trim().trimEnd('/').let { if (it.startsWith("http")) it else "http://$it" }
-            ajustes(this@MainActivity).edit().putString("servidor", limpio).apply()
+            Buscar.elegir(this@MainActivity, limpio, id.ifEmpty { null })
         }
     }
 }

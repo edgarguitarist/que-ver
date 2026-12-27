@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Para saber si hay wifi donde buscar la PC. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Para avisar de capítulos y temporadas nuevas. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Para instalar las actualizaciones que se bajan de GitHub. -->

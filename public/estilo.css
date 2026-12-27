@@ -30,6 +30,7 @@ section > h1 { margin-top: calc(8px + var(--arriba)); }
 .boton { min-height: 50px; padding: 10px 20px; border-radius: 13px; background: #ffffff26; font-weight: 700; font-size: 16px; display: inline-grid; place-content: center; text-align: center; text-decoration: none; }
 .boton.si { background: var(--tinta); color: var(--fondo); }
 .boton.lleno { width: 100%; }
+.boton:disabled { opacity: .4; }
 .boton.nada { background: none; color: var(--suave); font-weight: 500; }
 .boton:active, .chip:active { transform: scale(.98); }
 .botones { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
@@ -180,6 +181,7 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
 /* Anotar */
 .res { margin-top: 8px; }
 .res > button { width: 100%; display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 14px; align-items: center; text-align: left; padding: 10px 0; border-top: 1px solid var(--linea); }
+.res > .pc { grid-template-columns: minmax(0, 1fr) auto; min-height: 60px; }
 .res b { display: block; font-size: 16px; line-height: 1.22; }
 .res small { color: var(--suave); font-size: 14px; }
 

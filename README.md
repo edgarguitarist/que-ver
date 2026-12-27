@@ -27,19 +27,35 @@ series) y de [JustWatch](https://www.justwatch.com) (plataformas). Ninguno pide 
 
 ## Poner en marcha
 
-Hace falta Node 24. No hay dependencias que instalar.
+Cada quien usa su propio servidor, con su propia lista. Hace falta [Node 24](https://nodejs.org) y nada más.
+
+**1. En la PC**
 
 ```bash
+git clone https://github.com/edgarguitarist/que-ver.git
+cd que-ver
 npm start      # http://localhost:4330
-npm test
 ```
 
-En segundo plano, con PM2: `pm2 start ecosystem.config.cjs`.
+La primera vez, Windows pregunta si permite a Node usar la red: hay que aceptar para redes privadas, o el teléfono no
+podrá conectarse. La lista se guarda en `datos/`.
 
-La app está en los [releases](https://github.com/edgarguitarist/que-ver/releases/latest). La dirección de la PC se cambia
-al pie de la pantalla, en «Dirección de tu PC».
+Si no estás en Ecuador, pon tu país para que «Dónde verlo» acierte: `PAIS=MX npm start`, o en PowerShell
+`$env:PAIS = 'MX'; npm start`.
 
-**Es para una red de casa**: no tiene usuarios ni contraseña. No abras el puerto a internet.
+**2. En el teléfono**
+
+Instala el APK de los [releases](https://github.com/edgarguitarist/que-ver/releases/latest) y ábrelo conectado al mismo
+wifi que la PC. **La encuentra sola**, y si el router le cambia la dirección, la vuelve a encontrar al abrirse. Si en el
+wifi hay varias PC con Qué ver, se elige una en «Conexión con tu PC», al pie de la pantalla. Ahí también se escribe la
+dirección a mano, que hace falta con otro puerto o si la red separa los equipos.
+
+**Que quede siempre encendido** (opcional), con [PM2](https://pm2.keymetrics.io): `pm2 start ecosystem.config.cjs`.
+
+**Es para una red de casa**: no tiene usuarios ni contraseña, y cualquiera en tu wifi puede ver y cambiar la lista. No
+abras el puerto a internet.
+
+Para las pruebas: `npm test`.
 
 ## Cómo está armado
 

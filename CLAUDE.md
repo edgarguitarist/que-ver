@@ -17,8 +17,11 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
   cine; el título original y el año en anime, y si no, el id de IMDb.
 - El navegador interno de Android puede ser viejo (el del emulador no tiene `Object.groupBy`): probar siempre en la app.
 - AniList permite 30 peticiones por minuto: todo pasa en fila por `anilist()`.
-- **El repo es público.** No versionar `datos/`, `import/keep.json` ni la dirección de la PC (`servidor=` en
-  `android/local.properties`).
+- **El repo es público y lo usan otras personas.** No versionar `datos/` ni `import/keep.json`, ni dejar en el código
+  nada propio de Edgar: ni la dirección de su PC, ni su país como texto fijo.
+- **La app encuentra la PC sola** (`Buscar.kt`): recorre el wifi preguntando `/api/hola`. Cada servidor tiene un `id` que
+  viaja en la cabecera `x-que-ver`; si no coincide con el recordado, ni la app le cree ni el servidor acepta el pedido
+  (421). Así no se mezcla con la lista de otra persona. Solo busca con la app abierta, nunca en segundo plano.
 
 - Diseño «Cartelera», elegido por Edgar entre cuatro (26-dic-2026): fondo casi negro, la imagen manda, blanco para la
   acción y amarillo solo para notas. Botones **con texto, no iconos sueltos** (los de «i» y flecha no se entendían).

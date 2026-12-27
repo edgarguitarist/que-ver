@@ -1,6 +1,7 @@
 // Qué ver: inventario de animes, películas y series. Un solo usuario en su red local.
 import http from 'node:http'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
@@ -37,6 +38,10 @@ const sql = (s) => (q[s] ??= db.prepare(s))
 const ajuste = (k) => sql('SELECT valor FROM ajustes WHERE clave = ?').get(k)?.valor
 const ponerAjuste = (k, v) => sql('INSERT INTO ajustes VALUES (?,?) ON CONFLICT DO UPDATE SET valor = excluded.valor').run(k, String(v))
 const enTransaccion = (f) => { db.exec('BEGIN'); try { const r = f(); db.exec('COMMIT'); return r } catch (e) { db.exec('ROLLBACK'); throw e } }
+
+// Con esto la app reconoce a su PC aunque el router le cambie la dirección, y no la confunde con la de otra persona.
+if (!ajuste('id')) ponerAjuste('id', crypto.randomUUID())
+const ID = ajuste('id')
 
 // ---------- Fichas y sagas ----------
 const fichas = new Map(sql('SELECT ref, datos, al FROM fichas').all().map((r) => [r.ref, { ...JSON.parse(r.datos), al: r.al }]))
@@ -269,7 +274,7 @@ function estadoCompleto() {
   })
   const p = perfilActual(items)
   for (const i of items) if (i.ficha) { const r = puntuar(i.ficha, p[mundo(i.ficha)]); i.afin = +r.puntos.toFixed(2); i.porque = r.porque }
-  return { ahora: Date.now(), revisado: +ajuste('revisado') || null, mias: JSON.parse(ajuste('plataformas') ?? '[]'), items }
+  return { ahora: Date.now(), revisado: +ajuste('revisado') || null, mias: JSON.parse(ajuste('plataformas') ?? '[]'), pais: F.PAIS, items }
 }
 let fondoCache = null
 const catalogo = () => (fondoCache ??= sql('SELECT datos FROM catalogo').all().map((r) => JSON.parse(r.datos)))
@@ -392,7 +397,10 @@ const cuerpoDe = async (req) => {
 }
 export const servidor = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
+  res.setHeader('x-que-ver', ID)
   try {
+    if (req.headers['x-que-ver'] && req.headers['x-que-ver'] !== ID) return responder(req, res, 421, { error: 'Este no es tu servidor' })
+    if (url.pathname === '/api/hola') return responder(req, res, 200, { nombre: os.hostname() })
     if (req.method === 'POST' && url.pathname === '/api/sync') {
       const { cambios } = await cuerpoDe(req)
       const errores = await aplicar(cambios)
