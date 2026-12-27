@@ -23,6 +23,7 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
 - **Noticias de anuncios** (`lib/noticias.js`): RSS de Google Noticias, solo para lo que aún no sale, una consulta cada 3 s y
   una vez por semana. Solo pasan medios de la lista `MEDIOS` que nombren la obra y la temporada correcta; ni rumores ni
   preguntas. Si algo malo se cuela, añadir el titular a `lib/noticias.test.js`. Sin noticia, quedan las cuentas oficiales.
+  El 26-dic-2026 respondió 429 por repetir pruebas: ante eso se pausa un día. Para probar el filtro, titulares guardados.
 - AniList permite 30 peticiones por minuto: todo pasa en fila por `anilist()`.
 - **El repo es público y lo usan otras personas.** No versionar `datos/` ni `import/keep.json`, ni dejar en el código
   nada propio de Edgar: ni la dirección de su PC, ni su país como texto fijo.
