@@ -13,8 +13,8 @@ android {
         applicationId = "com.edgarguitarist.quever"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         // Dirección inicial de la PC: sale de local.properties (servidor=http://…), que no se versiona. Se cambia desde la app.
         val local = Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { load(it) } }
         buildConfigField("String", "SERVIDOR", "\"${local.getProperty("servidor", "http://192.168.1.10:4330")}\"")

@@ -5,7 +5,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import * as F from './lib/fuentes.js'
-import { elegir, enQueVas, leerNota, normal, perfil, pesoGusto, puntuar, segunVistas } from './public/nucleo.js'
+import { elegir, enQueVas, leerNota, normal, perfil, pesoGusto, puntuar, segunEp, segunVistas } from './public/nucleo.js'
 
 const AQUI = import.meta.dirname
 const PUERTO = Number(process.env.PUERTO ?? 4330)
@@ -17,7 +17,7 @@ const db = new DatabaseSync(path.join(DATOS, 'que-ver.db'))
 db.exec(`
   PRAGMA journal_mode = WAL;
   CREATE TABLE IF NOT EXISTS items (uid TEXT PRIMARY KEY, nota TEXT NOT NULL, tipo TEXT, ref TEXT UNIQUE, estado TEXT NOT NULL DEFAULT 'pendiente',
-    gusto INTEGER, ep INTEGER NOT NULL DEFAULT 0, candidatos TEXT, buscado INTEGER, creado INTEGER NOT NULL, cambiado INTEGER NOT NULL);
+    estrellas INTEGER, opinion TEXT, ep INTEGER NOT NULL DEFAULT 0, candidatos TEXT, buscado INTEGER, creado INTEGER NOT NULL, cambiado INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS vistas (uid TEXT NOT NULL, parte TEXT NOT NULL, PRIMARY KEY (uid, parte));
   CREATE TABLE IF NOT EXISTS fichas (ref TEXT PRIMARY KEY, datos TEXT NOT NULL, al INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS catalogo (ref TEXT PRIMARY KEY, datos TEXT NOT NULL);
@@ -27,6 +27,11 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS hechas (op TEXT PRIMARY KEY, creado INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT NOT NULL);
 `)
+// Hasta la 1.0 el voto era -1, 1 o 2; ahora son estrellas de 1 a 5.
+if (db.prepare("SELECT 1 FROM pragma_table_info('items') WHERE name = 'gusto'").get()) {
+  db.exec(`BEGIN; ALTER TABLE items ADD COLUMN estrellas INTEGER; ALTER TABLE items ADD COLUMN opinion TEXT;
+    UPDATE items SET estrellas = CASE gusto WHEN 2 THEN 5 WHEN 1 THEN 4 WHEN -1 THEN 2 END; ALTER TABLE items DROP COLUMN gusto; COMMIT`)
+}
 const q = {}
 const sql = (s) => (q[s] ??= db.prepare(s))
 const ajuste = (k) => sql('SELECT valor FROM ajustes WHERE clave = ?').get(k)?.valor
@@ -73,7 +78,8 @@ function partesDe(ref) {
     .sort((a, b) => a.estreno.orden - b.estreno.orden)
   let n = 0
   return lista.map((x) => ({
-    id: x.ref, titulo: x.titulo, eps: x.eps, emitidos: x.emitidos ?? x.eps, min: x.min, estado: x.estado, estreno: x.estreno, proximo: x.proximo, formato: x.formato, portada: x.portada,
+    // Entre una revisión y otra, la hora del próximo capítulo ya dice si salió.
+    id: x.ref, titulo: x.titulo, eps: x.eps, emitidos: x.proximo && x.proximo.en <= Date.now() ? x.proximo.n : x.emitidos ?? x.eps, min: x.min, estado: x.estado, estreno: x.estreno, proximo: x.proximo, formato: x.formato, portada: x.portada,
     nombre: x.formato === 'MOVIE' ? 'Película' : x.formato === 'SPECIAL' ? 'Especial' : x.formato === 'OVA' ? 'OVA' : `Temporada ${++n}`,
   }))
 }
@@ -85,16 +91,22 @@ async function traerDonde(f) {
   donde.set(f.ref, { ...d, al: Date.now() })
   sql('INSERT INTO donde VALUES (?,?,?) ON CONFLICT DO UPDATE SET datos = excluded.datos, al = excluded.al').run(f.ref, JSON.stringify(d), Date.now())
 }
-/** Los catálogos de las plataformas cambian: cada título se vuelve a mirar una vez por semana. */
+/**
+ * Los catálogos cambian: cada título se vuelve a mirar una vez al mes, de a pocos por hora y despacio.
+ * Si JustWatch rechaza la consulta, se deja de preguntar por dos días y se conserva lo que ya se sabía.
+ */
+const dondeEnPausa = () => Date.now() < (+ajuste('dondePausa') || 0)
+async function mirarDonde(f) {
+  if (dondeEnPausa()) return
+  await traerDonde(f).catch((e) => { console.error('dónde ver', f.titulo, e.message); if ([401, 403, 429].includes(e.status)) ponerAjuste('dondePausa', Date.now() + 2 * DIA) })
+}
 async function revisarDonde() {
-  const cola = sql('SELECT ref FROM items WHERE ref IS NOT NULL').all().map((r) => fichas.get(r.ref)).filter((f) => f?.titulo && !(donde.get(f.ref)?.al > Date.now() - 7 * DIA))
-  let fallos = 0
-  await Promise.all(Array.from({ length: 3 }, async () => {
-    for (let f; fallos < 5 && (f = cola.shift());) {
-      await traerDonde(f).catch((e) => { fallos++; console.error('dónde ver', f.titulo, e.message) })
-      await new Promise((r) => setTimeout(r, 250))
-    }
-  }))
+  const cola = sql('SELECT ref FROM items WHERE ref IS NOT NULL').all().map((r) => fichas.get(r.ref)).filter((f) => f?.titulo && !(donde.get(f.ref)?.al > Date.now() - 30 * DIA))
+  for (const f of cola.slice(0, 15)) {
+    if (dondeEnPausa()) return
+    await mirarDonde(f)
+    await new Promise((r) => setTimeout(r, 5000))
+  }
 }
 
 // ---------- Identificar lo que se anota ----------
@@ -146,7 +158,7 @@ async function asignar(uid, ref, tipo) {
     // Ya lo tenías (con otro nombre o por otra temporada): se queda el de antes, con lo visto de los dos.
     enTransaccion(() => {
       if (it.estado === 'visto' || it.estado === 'viendo') sql('UPDATE items SET estado = ?, cambiado = ? WHERE uid = ?').run(it.estado, Date.now(), otro.uid)
-      if (it.gusto != null) sql('UPDATE items SET gusto = ? WHERE uid = ?').run(it.gusto, otro.uid)
+      if (it.estrellas) sql('UPDATE items SET estrellas = ?, opinion = COALESCE(?, opinion) WHERE uid = ?').run(it.estrellas, it.opinion, otro.uid)
       if (it.estado === 'visto') sql('INSERT OR IGNORE INTO vistas VALUES (?,?)').run(otro.uid, partesDe(f.ref).find((p) => p.id === f.ref)?.id ?? partesDe(f.ref)[0]?.id ?? f.ref)
       sql('DELETE FROM items WHERE uid = ?').run(uid)
     })
@@ -156,7 +168,7 @@ async function asignar(uid, ref, tipo) {
     sql('UPDATE items SET ref = ?, tipo = ?, candidatos = NULL, buscado = ? WHERE uid = ?').run(f.ref, f.tipo, Date.now(), uid)
     if (it.estado === 'visto') marcarVistoTodo(uid, f.ref)
   })
-  await traerDonde(f).catch((e) => console.error('dónde ver', f.titulo, e.message))
+  await mirarDonde(f)
   return sql('SELECT * FROM items WHERE uid = ?').get(uid)
 }
 let identificando = null
@@ -205,9 +217,13 @@ const OPS = {
   },
   ep({ uid, n }) {
     if (!Number.isInteger(n) || n < 0 || n > 5000) throw new Error('Capítulo no válido')
-    sql("UPDATE items SET ep = ?, estado = CASE WHEN ? > 0 THEN 'viendo' ELSE estado END WHERE uid = ?").run(n, n, uid)
+    const it = sql('SELECT * FROM items WHERE uid = ?').get(uid)
+    if (it) sql('UPDATE items SET ep = ?, estado = ? WHERE uid = ?').run(n, segunEp(it.ref ? partesDe(it.ref) : [], sql('SELECT parte FROM vistas WHERE uid = ?').all(uid).map((v) => v.parte), n), uid)
   },
-  gusto({ uid, gusto }) { sql('UPDATE items SET gusto = ? WHERE uid = ?').run([-1, 1, 2].includes(gusto) ? gusto : null, uid) },
+  calificar({ uid, estrellas, opinion }) {
+    if (estrellas !== null && ![1, 2, 3, 4, 5].includes(estrellas)) throw new Error('Calificación no válida')
+    sql('UPDATE items SET estrellas = ?, opinion = ? WHERE uid = ?').run(estrellas, opinion?.trim() ? texto(opinion, 1000) : null, uid)
+  },
   borrar({ uid }) { sql('DELETE FROM items WHERE uid = ?').run(uid); sql('DELETE FROM vistas WHERE uid = ?').run(uid) },
   renombrar({ uid, nota, tipo }) { sql('UPDATE items SET nota = ?, tipo = ?, candidatos = NULL, buscado = NULL WHERE uid = ? AND ref IS NULL').run(texto(nota), TIPOS.has(tipo) ? tipo : null, uid) },
   plataformas({ lista }) {
@@ -236,7 +252,7 @@ async function aplicar(cambios) {
 // ---------- Lo que se manda a la pantalla ----------
 const breve = (f) => f && ({
   ref: f.ref, tipo: f.tipo, titulo: f.titulo, original: f.original, nombres: f.nombres, anio: f.anio, portada: f.portada, fondo: f.fondo, sinopsis: f.sinopsis,
-  generos: f.generos, temas: f.temas, equipo: f.equipo, nota: f.nota, eps: f.eps, min: f.min, formato: f.formato, adulto: f.adulto,
+  generos: f.generos, temas: f.temas, equipo: f.equipo, nota: f.nota, eps: f.eps, min: f.min, formato: f.formato, adulto: f.adulto, trailer: f.trailer, capturas: f.capturas, enlaces: f.enlaces,
   ...enEspanol(donde.get(f.ref)),
 })
 const enEspanol = (d) => d && { donde: d.donde, ...(d.sinopsis && { sinopsis: d.sinopsis, es: true }) }
@@ -246,7 +262,7 @@ function estadoCompleto() {
     const partes = it.ref ? partesDe(it.ref) : []
     const vs = (vistas.get(it.uid) ?? []).map((v) => v.parte)
     return {
-      uid: it.uid, nota: it.nota, tipo: it.tipo, gusto: it.gusto, creado: it.creado, cambiado: it.cambiado, ref: it.ref,
+      uid: it.uid, nota: it.nota, tipo: it.tipo, estrellas: it.estrellas, opinion: it.opinion, creado: it.creado, cambiado: it.cambiado, ref: it.ref,
       candidatos: it.candidatos ? JSON.parse(it.candidatos) : null, buscado: !!it.buscado, base: { estado: it.estado, ep: it.ep },
       ficha: breve(fichas.get(it.ref)), partes, vistas: vs, ...enQueVas(it, partes, vs),
     }
@@ -260,7 +276,7 @@ const catalogo = () => (fondoCache ??= sql('SELECT datos FROM catalogo').all().m
 // Dos perfiles: que te guste la comedia romántica en anime no dice nada de las películas que buscas.
 const mundo = (f) => (f.tipo === 'anime' ? 'anime' : 'cine')
 const perfilActual = (items) => Object.fromEntries(['anime', 'cine'].map((m) => [m, perfil(
-  items.filter((i) => i.ficha && mundo(i.ficha) === m).map((i) => ({ ficha: i.ficha, peso: pesoGusto({ gusto: i.gusto, estado: i.estado }) })),
+  items.filter((i) => i.ficha && mundo(i.ficha) === m).map((i) => ({ ficha: i.ficha, peso: pesoGusto(i) })),
   catalogo().filter((f) => mundo(f) === m),
 )]))
 
@@ -273,7 +289,7 @@ function paraTi() {
   // Voz de la comunidad: «a quien le gustó X le gustó Y», pesada por lo que a ti te pareció X.
   const eco = new Map()
   for (const i of items) {
-    const w = pesoGusto({ gusto: i.gusto, estado: i.estado }), rs = fichas.get(i.ref)?.recos ?? []
+    const w = pesoGusto(i), rs = fichas.get(i.ref)?.recos ?? []
     const max = Math.max(1, ...rs.map(([, r]) => r))
     for (const [ref, r] of rs) { const e = eco.get(ref) ?? { s: 0, de: null, m: 0 }; const x = w * (r / max); e.s += x; if (x > e.m) { e.m = x; e.de = i.ficha.titulo } eco.set(ref, e) }
   }
@@ -292,7 +308,7 @@ let revisando = null
 function revisar({ fuerza = false } = {}) {
   return (revisando ??= (async () => {
     await identificarPendientes()
-    await revisarDonde()
+    revisarDonde().catch((e) => console.error('dónde ver', e.message))   // va lento: no retrasa lo demás
     if (!fuerza && Date.now() - (+ajuste('revisado') || 0) < 20 * 36e5) return
     const refs = sql('SELECT ref, tipo FROM items WHERE ref IS NOT NULL').all()
     const mios = refs.filter((r) => r.ref.startsWith('a')).map((r) => r.ref)
@@ -304,7 +320,7 @@ function revisar({ fuerza = false } = {}) {
     for (const { ref, tipo } of refs.filter((r) => !r.ref.startsWith('a'))) {
       const v = fichas.get(ref)
       // Las películas ya estrenadas no cambian: una vez al mes basta.
-      if (v && tipo === 'pelicula' && v.partes?.[0]?.estado === 'emitida' && Date.now() - v.al < 30 * DIA) continue
+      if (!fuerza && v && tipo === 'pelicula' && v.partes?.[0]?.estado === 'emitida' && Date.now() - v.al < 30 * DIA) continue
       const f = await F.cine(ref, tipo).catch(() => null)
       if (f) guardarFicha(f)
     }
@@ -336,7 +352,7 @@ async function actualizarCatalogo() {
 }
 
 // ---------- HTTP ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }
 const PUBLICO = path.join(AQUI, 'public')
 function responder(req, res, codigo, cuerpo, tipo = 'application/json; charset=utf-8', extra = {}) {
   let b = Buffer.isBuffer(cuerpo) ? cuerpo : Buffer.from(typeof cuerpo === 'string' ? cuerpo : JSON.stringify(cuerpo))
@@ -365,11 +381,18 @@ export const servidor = http.createServer(async (req, res) => {
     if (req.method !== 'GET') return responder(req, res, 405, { error: 'Método no permitido' })
     if (url.pathname === '/api/estado') return responder(req, res, 200, estadoCompleto())
     if (url.pathname === '/api/parati') return responder(req, res, 200, paraTi())
+    // Lo que la app avisa con una notificación. La clave cambia con cada capítulo: así no repite avisos.
+    if (url.pathname === '/api/novedades') {
+      return responder(req, res, 200, estadoCompleto().items.filter((i) => i.nueva).map((i) => {
+        const p = i.partes.find((x) => x.id === i.sigue)
+        return { clave: `${i.uid}:${p.id}:${i.caps ? p.emitidos : ''}`, titulo: i.ficha.titulo, texto: i.caps ? `${i.caps === 1 ? 'Salió 1 capítulo nuevo' : `Salieron ${i.caps} capítulos nuevos`}` : `Ya puedes ver: ${p.nombre}` }
+      }))
+    }
     if (url.pathname === '/api/donde') {
       const f = fichas.get(url.searchParams.get('ref')) ?? catalogo().find((x) => x.ref === url.searchParams.get('ref'))
       if (!f) return responder(req, res, 404, { error: 'No conozco ese título' })
-      if (!donde.has(f.ref)) await traerDonde(f)
-      return responder(req, res, 200, enEspanol(donde.get(f.ref)))
+      if (!donde.has(f.ref)) await mirarDonde(f)
+      return responder(req, res, 200, enEspanol(donde.get(f.ref)) ?? { sinDonde: true })
     }
     if (url.pathname === '/api/buscar') {
       const t = texto(url.searchParams.get('q')), tipo = url.searchParams.get('tipo')

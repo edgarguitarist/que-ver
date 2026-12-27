@@ -9,12 +9,13 @@ conexión.
 - **¿Cuánto tiempo tienes?** Elige entre lo pendiente algo que quepa en 2 horas, una tarde o un fin de semana, empezando
   por lo que más va con tus gustos.
 - **Visto no es olvidado.** Se guarda qué temporadas viste. Si anuncian o estrenan otra, el título vuelve solo a la
-  portada, con una etiqueta del día, el mes o la estación en que sale.
+  portada, con una etiqueta del día, el mes o la estación en que sale, y la app avisa con una notificación.
 - **Anota como te acuerdes**: en japonés, inglés o español, a medias o con faltas. Si el parecido no es claro no adivina:
   muestra las opciones y tú tocas la correcta.
-- **Cada ficha** trae géneros, temporadas, capítulos, minutos por capítulo y duración total.
+- **Cada ficha** trae sinopsis, tráiler, capturas, géneros, temporadas, capítulos, minutos por capítulo y duración total.
 - **Dónde verlo**: en qué plataformas está en tu país, con el enlace. El país se cambia con la variable `PAIS` (por
   defecto, `EC`).
+- **Calificaciones** de 1 a 5 estrellas con una nota tuya, junto a la del público (AniList o IMDb).
 - **Para ti**: recomendaciones según lo que guardas, terminas y puntúas.
 - **App de Android**: abre sin conexión, y lo anotado fuera de casa se manda solo al volver a la red. Se actualiza desde
   los releases de este repo.

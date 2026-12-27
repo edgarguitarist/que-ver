@@ -1,9 +1,12 @@
 package com.edgarguitarist.quever
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowInsets
 import android.webkit.JavascriptInterface
@@ -48,7 +51,7 @@ class MainActivity : Activity() {
                 if (r.url.host != ORIGEN) return null
                 val archivo = r.url.path!!.trimStart('/').ifEmpty { "index.html" }
                 val tipo = when (archivo.substringAfterLast('.')) {
-                    "html" -> "text/html"; "js" -> "text/javascript"; "css" -> "text/css"; "svg" -> "image/svg+xml"; else -> "application/octet-stream"
+                    "html" -> "text/html"; "js" -> "text/javascript"; "css" -> "text/css"; "svg" -> "image/svg+xml"; "woff2" -> "font/woff2"; else -> "application/octet-stream"
                 }
                 return try {
                     WebResourceResponse(tipo, "utf-8", assets.open(archivo))
@@ -62,7 +65,7 @@ class MainActivity : Activity() {
         marco.addView(web)
         // Las barras del sistema y el teclado empujan la página en vez de taparla.
         marco.setOnApplyWindowInsetsListener { v, i ->
-            if (android.os.Build.VERSION.SDK_INT >= 30) {
+            if (Build.VERSION.SDK_INT >= 30) {
                 val m = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
                 v.setPadding(m.left, m.top, m.right, m.bottom)
                 WindowInsets.CONSUMED
@@ -72,7 +75,10 @@ class MainActivity : Activity() {
             }
         }
         setContentView(marco)
-        if (android.os.Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { atras() }
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { atras() }
+        programarAvisos(applicationContext)
+        if (estado == null && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         if (estado == null) hilos.execute { Actualizador.buscar(this) }
         if (estado == null || web.restoreState(estado) == null) web.loadUrl("https://$ORIGEN/index.html")
     }

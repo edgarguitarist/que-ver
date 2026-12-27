@@ -12,12 +12,17 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
 - La web y la app mandan la misma cola de operaciones a `/api/sync`. Cada una lleva un `id`; repetirla no hace nada.
   La pantalla las aplica al instante (`LOCAL` en `app.js`) y la respuesta del servidor manda: si cambia una, cambiar la otra.
 - «Dónde verlo» es la API interna de JustWatch para Ecuador. Solo devuelve lo disponible en el país, así que «sin
-  resultado» casi siempre significa que no está. `mismaObra` impide tomar la plataforma de otra obra: el id de IMDb en
+  resultado» casi siempre significa que no está. **Consultarla despacio**: el 26-dic-2026 respondió 403 tras unas 700
+  consultas seguidas; ante un rechazo se pausa dos días, no se intenta esquivar. `mismaObra` impide tomar la plataforma de otra obra: el id de IMDb en
   cine; el título original y el año en anime, y si no, el id de IMDb.
 - El navegador interno de Android puede ser viejo (el del emulador no tiene `Object.groupBy`): probar siempre en la app.
 - AniList permite 30 peticiones por minuto: todo pasa en fila por `anilist()`.
 - **El repo es público.** No versionar `datos/`, `import/keep.json` ni la dirección de la PC (`servidor=` en
   `android/local.properties`).
+
+- Diseño «Cartelera», elegido por Edgar entre cuatro (26-dic-2026): fondo casi negro, la imagen manda, blanco para la
+  acción y amarillo solo para notas. Botones **con texto, no iconos sueltos** (los de «i» y flecha no se entendían).
+  Las estrellas de 1 a 5 son suyas; la nota sobre 10 es la del público. No mezclarlas.
 
 ## Servidor
 

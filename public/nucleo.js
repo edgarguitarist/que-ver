@@ -106,17 +106,26 @@ export function enQueVas(item, partes, vistas) {
 
   const minutos = faltan.reduce((t, p, i) => t + Math.max(0, (p.eps ?? p.emitidos ?? 0) - (i === 0 ? ep : 0)) * (p.min ?? 0), 0)
   const falta = faltan.some((p) => !(p.eps ?? p.emitidos) || !p.min)
-  return { estado, sigue: sigue?.id ?? null, ep, anunciada: anunciada?.id ?? null, nueva: algo && !!sigue && !alDiaEnEmision, minutos: falta && !minutos ? null : minutos }
+  // «Nuevo» es lo que salió después de que lo diste por terminado, no lo que dejaste a medias.
+  const nueva = item.estado === 'visto' && estado === 'viendo'
+  const caps = nueva && sigue.estado === 'en_emision' && ep > 0 ? (sigue.emitidos ?? 0) - ep : 0
+  return { estado, sigue: sigue?.id ?? null, ep, anunciada: anunciada?.id ?? null, nueva, caps, minutos: falta && !minutos ? null : minutos }
 }
 
 /** Estado que corresponde al marcar o desmarcar temporadas a mano. */
 export const segunVistas = (partes, vistas) => (!vistas.length ? 'pendiente'
   : partes.every((p) => p.estado === 'por_estrenar' || vistas.includes(p.id)) ? 'visto' : 'viendo')
 
+/** Al ponerte al día con lo emitido cuenta como terminado: así los capítulos siguientes salen como nuevos. */
+export function segunEp(partes, vistas, n) {
+  const p = partes.find((x) => x.estado !== 'por_estrenar' && !vistas.includes(x.id))
+  return n > 0 && p?.estado === 'en_emision' && n >= (p.emitidos ?? Infinity) ? 'visto' : n > 0 ? 'viendo' : segunVistas(partes, vistas)
+}
+
 // ---------- Gustos ----------
 /** Cuánto dice de tus gustos cada título. Anotarlo ya es interés; terminarlo, algo más; tu voto manda. */
-export function pesoGusto({ gusto, estado }) {
-  if (gusto != null) return { 2: 2.5, 1: 1.2, [-1]: -1.8 }[gusto] ?? 0
+export function pesoGusto({ estrellas, estado }) {
+  if (estrellas) return [-2.2, -1.2, 0.4, 1.5, 2.6][estrellas - 1]
   return { visto: 0.6, espera: 0.8, viendo: 0.6, pendiente: 0.35, abandonado: -0.9 }[estado] ?? 0
 }
 
