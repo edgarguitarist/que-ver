@@ -108,7 +108,7 @@ section > h2 { margin-bottom: 11px; }
 dialog { width: 100%; max-width: none; max-height: none; height: 100%; margin: 0; border: 0; padding: 0; background: var(--fondo); color: inherit; overflow: auto; overscroll-behavior: contain; }
 dialog::backdrop { background: #000000b3; }
 .cerrar { position: sticky; top: calc(12px + var(--arriba)); z-index: 3; float: right; margin: 0 14px -46px 0; width: 46px; height: 46px; display: grid; place-content: center; border-radius: 50%; background: #08090bb3; font-size: 22px; }
-.ficha .cartel { min-height: 262px; aspect-ratio: 16/10; max-height: 440px; }
+.ficha .cartel { width: 100%; min-height: 262px; aspect-ratio: 16/10; max-height: 440px; }
 .ficha .cartel img { object-position: 50% 30%; }
 .ficha .cartel img.yt { transform: scale(1.2); }
 .ficha .dentro { padding-top: 70px; padding-bottom: 2px; text-align: left; }
@@ -227,3 +227,12 @@ footer { padding: 34px var(--lado) 10px; color: var(--suave); font-size: 14px; d
   .tira:hover b, .card:hover b { text-decoration: underline; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Lo que se anunció */
+.anuncio .ancha { max-width: 560px; }
+.anuncio .ver { position: absolute; inset: 0; display: grid; place-content: center; font-weight: 700; font-size: 17px; text-shadow: 0 1px 10px #000; background: #08090b59; }
+.anuncio .ancha .fecha { z-index: 1; }
+.que { font-weight: 600; margin-top: 10px; }
+.anuncio .partes { margin-top: 10px; }
+.partes li > a { flex: 1; text-decoration: none; }
+.partes li > a:hover b { text-decoration: underline; }

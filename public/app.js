@@ -135,7 +135,7 @@ function abajo(i) {
   return i.estado === 'viendo' && i.ep ? `<span class="abajo">Vas por el ${i.ep}</span>` : ''
 }
 const card = (i) => `<a class="card" href="${enlace(i)}"><span class="port"><span class="sin">${esc(titulo(i))}</span>${imagen(i.ficha?.portada)}${i.estrellas ? `<span class="punt mia" aria-label="Le pusiste ${i.estrellas} de 5">Tú ${ICONO.estrella}${i.estrellas}</span>` : i.ficha?.nota ? `<span class="punt">${ICONO.estrella}${decimal(i.ficha.nota)}</span>` : ''}${abajo(i)}</span><b>${esc(titulo(i))}</b><small>${esc(medida(i))}</small></a>`
-const tira = (i, pie, chapa = '') => `<a class="tira" href="${enlace(i)}"><span class="ancha"><span class="sin">${esc(titulo(i))}</span>${imagen(apaisada(i.ficha), i.ficha?.portada)}${chapa}</span><b>${esc(titulo(i))}</b><small>${esc(pie)}</small></a>`
+const tira = (i, pie, chapa = '', foto = null) => `<a class="tira" href="${enlace(i)}"><span class="ancha"><span class="sin">${esc(titulo(i))}</span>${imagen(foto ?? apaisada(i.ficha), i.ficha?.portada)}${chapa}</span><b>${esc(titulo(i))}</b><small>${esc(pie)}</small></a>`
 // type="button": dentro del formulario de Anotar, sin él, tocar una opción guardaba el título.
 const chip = (a, v, txt, on, n) => `<button type="button" class="chip" data-a="${a}" data-x="${esc(v)}" aria-pressed="${on}">${esc(txt)}${n != null ? `<small>${n}</small>` : ''}</button>`
 
@@ -160,7 +160,7 @@ const VISTAS = {
     const esperas = it.filter((i) => i.estado === 'espera').sort((a, b) => (a.anunciada && b.anunciada ? orden(a, b) : a.anunciada ? 1 : -1))
     const anuncios = it.filter((i) => i.anunciada && i.estado !== 'espera' && i.estado !== 'abandonado' && parte(i, i.anunciada).estreno.precision !== 'nada').sort(orden)
     const fila = (t, l, hacer) => (l.length ? `<section><h2>${t}</h2><div class="desliza">${l.slice(0, 30).map(hacer).join('')}</div></section>` : '')
-    const conFecha = (i) => { const a = parte(i, i.anunciada), s = parte(i, i.sigue); return a ? tira(i, a.nombre, etiqueta(a)) : tira(i, 'Al día, en emisión', s?.proximo ? `<span class="fecha">Cap. ${s.proximo.n}, ${fecha(s.proximo.en)}</span>` : '') }
+    const conFecha = (i) => { const a = parte(i, i.anunciada), s = parte(i, i.sigue); return a ? tira(i, a.nombre, etiqueta(a), a.anuncio?.trailer && `https://i.ytimg.com/vi/${a.anuncio.trailer}/hqdefault.jpg`) : tira(i, 'Al día, en emisión', s?.proximo ? `<span class="fecha">Cap. ${s.proximo.n}, ${fecha(s.proximo.en)}</span>` : '') }
     const q = f.hoy, mas = activos(q).filter(([k]) => !['tmax', 'tipo'].includes(k)).length
     const filtro = `${q.tmax == null ? 'Sin apuro' : APODO[q.tmax] ? APODO[q.tmax][0].toUpperCase() + APODO[q.tmax].slice(1) : `Hasta ${duracion(q.tmax)}`}, ${q.tipo ? TIPOS[q.tipo].toLowerCase() : 'de todo'}${mas ? ` y ${cuantas(mas, 'filtro', 'filtros')}` : ''}`
     const x = e?.ficha, sitiosDe = [...incluidas(x)].sort((a, b) => esMia(b) - esMia(a)).slice(0, 2).map((d) => d.n).join(', ')
@@ -210,6 +210,18 @@ const duda = (i) => `<div class="duda"><p>Anotaste <b>«${esc(i.nota)}»</b>${i.
   <div class="botones" style="margin:0"><button class="boton" data-a="corregir" data-u="${esc(i.uid)}">Buscarlo con otro nombre</button><button class="boton borrar" data-a="borrar" data-u="${esc(i.uid)}">Quitar</button></div></div>`
 
 const cartel = (x, dentro) => `${CERRAR}<div class="cartel">${imagen(apaisada(x), x.portada)}<div class="dentro"><h1>${esc(x.titulo)}</h1>${dentro}</div></div>`
+/** Qué se anunció y dónde: el tráiler si hay, las cuentas oficiales y las noticias. Una tarjeta por cada entrega que falta. */
+function anuncios(i) {
+  return i.partes.filter((p) => p.estado === 'por_estrenar' && p.anuncio).map((p) => {
+    const { trailer: t, oficial, noticias } = p.anuncio, nombre = p.titulo && p.titulo !== titulo(i) ? p.titulo : titulo(i)
+    const subt = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${nombre} tráiler subtitulado español`)}`
+    return `<section class="anuncio"><h2>Qué se anunció: ${esc(p.nombre.toLowerCase())}</h2>
+      ${t ? `<a class="ancha trailer" data-t="${esc(t)}" href="https://www.youtube.com/watch?v=${esc(t)}" target="_blank" rel="noopener" aria-label="Ver el tráiler de ${esc(nombre)}">${imagen(`https://i.ytimg.com/vi/${t}/hqdefault.jpg`, p.portada)}${etiqueta(p)}<span class="ver">Ver el tráiler</span></a>` : ''}
+      <p class="que">${esc(nombre)}</p>${t ? '' : `<p style="margin-top:8px">${etiqueta(p)}</p>`}
+      ${noticias?.length ? `<ul class="partes">${noticias.map((n) => `<li><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(n.titulo)}</b><small>${n.anuncio ? 'El anuncio · ' : ''}${esc(n.medio)} · ${esc(new Date(n.en).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }))}</small></a></li>`).join('')}</ul>` : `<p class="suave" style="margin:10px 0">${noticias ? 'No encontré una noticia en español que hable de esto.' : 'Todavía no busqué la noticia; lo hago solo, en segundo plano.'}${oficial.length ? ' Mira lo que publicaron ellos:' : ''}</p>`}
+      <div class="chips" style="margin-top:6px">${oficial.map(([n, u]) => `<a class="chip" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(n)}</a>`).join('')}${t ? `<a class="chip" href="${esc(subt)}" target="_blank" rel="noopener noreferrer">Buscarlo con subtítulos</a>` : ''}</div></section>`
+  }).join('')
+}
 const estrellasDe = (n, u, accion) => `<div class="estrellas" role="group" aria-label="Tu calificación, de 1 a 5">${[1, 2, 3, 4, 5].map((k) => `<button type="button" class="${k <= (n ?? 0) ? 'on' : ''}" data-a="${accion}" data-u="${esc(u)}" data-x="${k}" aria-label="${k} de 5, ${PALABRA[k]}" aria-pressed="${k === n}">${ICONO.estrella}</button>`).join('')}</div>`
 const PALABRA = ['', 'Muy malo', 'Flojo', 'Está bien', 'Muy bueno', 'Me encantó']
 const trailer = (x) => (x.trailer ? `<a class="boton trailer" data-t="${esc(x.trailer)}" href="https://www.youtube.com/watch?v=${esc(x.trailer)}" target="_blank" rel="noopener">Tráiler</a>` : '')
@@ -219,6 +231,8 @@ function ficha(i) {
   const x = i.ficha, peli = i.tipo === 'pelicula', salidas = i.partes.filter((p) => p.estado !== 'por_estrenar')
   const total = salidas.reduce((s, p) => s + (p.eps ?? p.emitidos ?? 0) * (p.min ?? 0), 0), caps = salidas.filter((p) => p.formato !== 'MOVIE').reduce((s, p) => s + (p.eps ?? p.emitidos ?? 0), 0)
   const hecho = ['visto', 'espera'].includes(i.estado)
+  // Si ya no te queda nada por ver, lo que interesa es lo que viene: va arriba.
+  const alDia = hecho || !salidas.length
   const est = (v, t) => `<button data-a="estado" ${u} data-x="${v}" aria-pressed="${v === 'visto' ? hecho : i.estado === v}">${t}</button>`
   const principal = hecho || i.estado === 'abandonado' || !salidas.length ? '' : i.estado === 'pendiente' && !peli ? `<button class="boton si" data-a="estado" ${u} data-x="viendo">Empezar</button>` : `<button class="boton si" data-a="estado" ${u} data-x="visto">${peli ? 'Ya la vi' : 'Terminado'}</button>`
   return `<div class="ficha">${cartel(x, x.original && x.original !== x.titulo ? `<p>${esc(x.original)}</p>` : '')}
@@ -228,10 +242,10 @@ function ficha(i) {
       ${situacion(i) ? `<p style="margin-top:12px">${esc(situacion(i))}</p>` : ''}
       <div class="voto"><div><small>Tu calificación</small>${estrellasDe(i.estrellas, i.uid, 'votar')}</div>${x.nota ? `<div class="publico"><small>${i.tipo === 'anime' ? 'AniList' : 'IMDb'}</small><b aria-label="${decimal(x.nota)} de 5">${decimal(x.nota)}</b><span class="medias" aria-hidden="true">${ICONO.estrella.repeat(5)}<span style="width:${Math.round(x.nota / 10) * 10}%">${ICONO.estrella.repeat(5)}</span></span></div>` : ''}</div>
       ${i.opinion ? `<p class="opinion">«${esc(i.opinion)}»</p>` : ''}</section>
-    ${trata(x)}
+    ${alDia ? anuncios(i) : ''}${trata(x)}
     ${peli ? '' : `<section><div class="datos">${[[temporadas(i), temporadas(i) === 1 ? 'temporada' : 'temporadas'], [caps, caps === 1 ? 'capítulo' : 'capítulos'], [x.min && `${x.min} min`, 'por capítulo'], [total && duracion(total), 'en total'], [i.minutos && i.minutos !== total && duracion(i.minutos), 'te falta']].filter(([v]) => v).map(([v, t]) => `<div><b>${esc(v)}</b>${t}</div>`).join('')}</div></section>`}
     ${dondeVerlo(x)}
-    ${i.partes.length && (!peli || i.anunciada) ? `<section><h2>Temporadas</h2><ul class="partes">${i.partes.map((p) => {
+    ${alDia ? '' : anuncios(i)}${i.partes.length && (!peli || i.anunciada) ? `<section><h2>Temporadas</h2><ul class="partes">${i.partes.map((p) => {
       const fut = p.estado === 'por_estrenar', max = p.eps ?? p.emitidos ?? 999
       return `<li><div><b>${esc(p.nombre)}</b><small>${esc([p.titulo && p.titulo !== x.titulo && p.titulo, p.eps && p.eps > 1 && `${p.eps} caps`, p.min && `${p.min} min`, !fut && p.estreno.texto, p.estado === 'en_emision' && `en emisión${p.proximo ? `, cap. ${p.proximo.n} el ${fecha(p.proximo.en)}` : ''}`].filter(Boolean).join(' · '))}</small>
         ${p.id === i.sigue && !peli && p.formato !== 'MOVIE' ? `<div class="caps"><button data-a="ep" ${u} data-x="${Math.max(0, i.ep - 1)}" aria-label="Un capítulo menos">−</button><label><input id="cap" onfocus="this.select()" type="number" inputmode="numeric" enterkeyhint="done" min="0" max="${max}" ${u} value="${i.ep}" aria-label="Capítulos que llevas vistos"> de ${max === 999 ? '?' : max}</label><button data-a="ep" ${u} data-x="${Math.min(max, i.ep + 1)}" aria-label="Vi un capítulo más">+</button></div>` : !fut && !peli && p.formato !== 'MOVIE' && p.eps !== 1 && !i.vistas.includes(p.id) ? `<button class="enlace" data-a="voy" ${u} data-x="${esc(p.id)}">Voy por esta</button>` : ''}</div>
@@ -526,7 +540,7 @@ hoja.addEventListener('click', (e) => {
   if (!t || nativo) return
   e.preventDefault()
   hoja.querySelector('.video')?.remove()
-  t.closest('.dos').insertAdjacentHTML('beforebegin', `<iframe class="video" src="https://www.youtube-nocookie.com/embed/${esc(t.dataset.t)}?autoplay=1" title="Tráiler" allow="autoplay; fullscreen; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`)
+  ;(t.closest('.dos') ?? t).insertAdjacentHTML('beforebegin', `<iframe class="video" src="https://www.youtube-nocookie.com/embed/${esc(t.dataset.t)}?autoplay=1&cc_load_policy=1&cc_lang_pref=es&hl=es" title="Tráiler" allow="autoplay; fullscreen; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`)
 })
 // Enter en el nombre solo esconde el teclado: se guarda al tocar el título, o con el botón de abajo.
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'nota') { e.preventDefault(); e.target.blur() } })

@@ -20,6 +20,9 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
   consultas seguidas; ante un rechazo se pausa dos días, no se intenta esquivar. `mismaObra` impide tomar la plataforma de otra obra: el id de IMDb en
   cine; el título original y el año en anime, y si no, el id de IMDb.
 - El navegador interno de Android puede ser viejo (el del emulador no tiene `Object.groupBy`): probar siempre en la app.
+- **Noticias de anuncios** (`lib/noticias.js`): RSS de Google Noticias, solo para lo que aún no sale, una consulta cada 3 s y
+  una vez por semana. Solo pasan medios de la lista `MEDIOS` que nombren la obra y la temporada correcta; ni rumores ni
+  preguntas. Si algo malo se cuela, añadir el titular a `lib/noticias.test.js`. Sin noticia, quedan las cuentas oficiales.
 - AniList permite 30 peticiones por minuto: todo pasa en fila por `anilist()`.
 - **El repo es público y lo usan otras personas.** No versionar `datos/` ni `import/keep.json`, ni dejar en el código
   nada propio de Edgar: ni la dirección de su PC, ni su país como texto fijo.

@@ -41,7 +41,7 @@ class MainActivity : Activity() {
             // Los enlaces de «Dónde verlo» se abren fuera: en la app de Netflix, Crunchyroll… o en el navegador.
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 if (r.url.host == ORIGEN) return false
-                if (r.hasGesture() && r.url.scheme == "https") try {
+                if (r.hasGesture() && r.url.scheme in setOf("https", "http")) try {
                     startActivity(Intent(Intent.ACTION_VIEW, r.url))
                 } catch (e: ActivityNotFoundException) {
                     Toast.makeText(this@MainActivity, "No hay con qué abrir ese enlace", Toast.LENGTH_SHORT).show()

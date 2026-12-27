@@ -6,6 +6,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import * as F from './lib/fuentes.js'
+import { buscarNoticias, elegirNoticias, nombresBase, temporadaDe } from './lib/noticias.js'
 import { cumple, elegir, enQueVas, filtroLimpio, leerNota, marcarParte, normal, perfil, pesoGusto, puntuar, reabrir, segunEp, vistoHasta } from './public/nucleo.js'
 
 const AQUI = import.meta.dirname
@@ -23,6 +24,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS fichas (ref TEXT PRIMARY KEY, datos TEXT NOT NULL, al INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS catalogo (ref TEXT PRIMARY KEY, datos TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS donde (ref TEXT PRIMARY KEY, datos TEXT NOT NULL, al INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS noticias (parte TEXT PRIMARY KEY, datos TEXT NOT NULL, al INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS alias (texto TEXT PRIMARY KEY, ref TEXT NOT NULL, tipo TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS descartes (ref TEXT PRIMARY KEY, creado INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS hechas (op TEXT PRIMARY KEY, creado INTEGER NOT NULL);
@@ -74,18 +76,20 @@ async function traerSagas(refs) {
     for (const r of faltan) if (!nuevas.some((n) => n.ref === r)) fichas.set(r, { ref: r, tipo: 'anime', estado: 'cancelada', saga: [], al: Date.now() })
   }
 }
+const noticias = new Map(sql('SELECT parte, datos FROM noticias').all().map((r) => [r.parte, JSON.parse(r.datos)]))
 // Un especial largo en la cadena es continuación (el final de Attack on Titan); los cortos son extras.
 const DE_SAGA = new Set(['TV', 'TV_SHORT', 'ONA', 'MOVIE', null, undefined])
 function partesDe(ref) {
   const f = fichas.get(ref)
   if (!f) return []
-  if (f.partes) return f.partes
+  if (f.partes) return f.partes.map((p) => (p.estado === 'por_estrenar' ? { ...p, anuncio: { trailer: null, oficial: [], noticias: noticias.get(p.id) ?? null } } : p))
   const lista = saga(ref).refs.map((r) => fichas.get(r)).filter((x) => x?.titulo && x.estado !== 'cancelada' && (x.ref === ref || DE_SAGA.has(x.formato) || (x.formato === 'SPECIAL' && x.min >= 40)))
     .sort((a, b) => a.estreno.orden - b.estreno.orden)
   let n = 0
   return lista.map((x) => ({
     // Entre una revisión y otra, la hora del próximo capítulo ya dice si salió.
     id: x.ref, titulo: x.titulo, eps: x.eps, emitidos: x.proximo && x.proximo.en <= Date.now() ? x.proximo.n : x.emitidos ?? x.eps, min: x.min, estado: x.estado, estreno: x.estreno, proximo: x.proximo, formato: x.formato, portada: x.portada,
+    ...(x.estado === 'por_estrenar' && { anuncio: { trailer: x.trailer, oficial: x.oficial ?? [], noticias: noticias.get(x.ref) ?? null } }),
     nombre: x.formato === 'MOVIE' ? 'Película' : x.formato === 'SPECIAL' ? 'Especial' : x.formato === 'OVA' ? 'OVA' : `Temporada ${++n}`,
   }))
 }
@@ -112,6 +116,43 @@ async function revisarDonde() {
     if (dondeEnPausa()) return
     await mirarDonde(f)
     await new Promise((r) => setTimeout(r, 5000))
+  }
+}
+
+// ---------- Qué se anunció y dónde ----------
+/** Con qué se reconoce la noticia de una entrega que aún no sale. */
+function pistasDe(ref, p) {
+  const f = fichas.get(p.id), previa = f?.saga?.filter((s) => s.r === 'PREQUEL').map((s) => fichas.get(s.ref)).find((x) => x?.titulo)
+  const suyos = f?.nombres ?? [p.titulo ?? ''], raiz = previa?.nombres ?? (f ? [] : fichas.get(ref).nombres ?? [fichas.get(ref).titulo])
+  const nombres = nombresBase([...suyos, ...raiz]), dePrevia = new Set(raiz.flatMap((n) => normal(n).split(/[^a-z0-9]+/)))
+  const salidas = partesDe(ref).filter((x) => x.estado !== 'por_estrenar')
+  return {
+    nombres, numero: suyos.map(temporadaDe).find(Boolean) ?? (f ? null : temporadaDe(p.nombre)), pelicula: p.formato === 'MOVIE', primera: !previa && !salidas.length,
+    // Lo que distingue a esta entrega de las demás: «Terraforming», «Final».
+    propias: previa ? [...new Set([f.titulo, f.original].flatMap((n) => normal(n).split(/[^a-z0-9]+/)).filter((x) => x.length > 4 && !dePrevia.has(x) && !['season', 'movie'].includes(x)))] : [],
+    desde: previa?.estreno?.orden < 99999999 ? Date.UTC(Math.floor(previa.estreno.orden / 1e4), Math.max(0, Math.floor(previa.estreno.orden / 100) % 100 - 1), 1) : 0,
+    busca: (previa?.titulo ?? (f ? f.titulo : fichas.get(ref).titulo)).replace(/\b(season|part) ?\d+.*/i, '').split(/:\s/)[0].trim(),
+  }
+}
+async function revisarNoticias() {
+  const refs = sql("SELECT ref FROM items WHERE ref IS NOT NULL AND estado <> 'abandonado'").all().map((r) => r.ref)
+  const faltan = refs.flatMap((r) => partesDe(r).filter((p) => p.estado === 'por_estrenar').map((p) => [r, p]))
+  // Las fichas guardadas antes de esta función no traían las cuentas oficiales.
+  const viejas = [...new Set(faltan.map(([, p]) => p.id).filter((id) => fichas.get(id)?.tipo === 'anime' && !fichas.get(id).oficial))]
+  for (const f of viejas.length ? await F.animes(viejas) : []) guardarFicha(f)
+  for (const [ref, p] of faltan) {
+    const al = sql('SELECT al FROM noticias WHERE parte = ?').get(p.id)?.al ?? 0
+    // Una vez por semana; si aún no hay noticia, cada dos días.
+    if (Date.now() - al < (noticias.get(p.id)?.length ? 7 : 2) * DIA) continue
+    const o = pistasDe(ref, p), q = o.pelicula ? 'película' : o.numero ? `temporada ${o.numero}` : o.propias.length ? o.propias.join(' ') : 'anime anuncio'
+    let l = elegirNoticias(await buscarNoticias(`${o.busca} ${q}`), o)
+    if (!l.length) { await new Promise((r) => setTimeout(r, 3000)); l = elegirNoticias(await buscarNoticias(`${o.busca} ${o.pelicula ? 'anime película' : 'anime nueva temporada anuncia'}`), o) }
+    l = l.map(({ titulo, medio, url, en, anuncio }) => ({ titulo, medio, url, en, anuncio }))
+    // Si esta vez no sale nada, se conserva lo que ya se había encontrado.
+    if (!l.length) l = noticias.get(p.id) ?? []
+    noticias.set(p.id, l)
+    sql('INSERT INTO noticias VALUES (?,?,?) ON CONFLICT DO UPDATE SET datos = excluded.datos, al = excluded.al').run(p.id, JSON.stringify(l), Date.now())
+    await new Promise((r) => setTimeout(r, 3000))
   }
 }
 
@@ -356,6 +397,7 @@ function revisar({ fuerza = false } = {}) {
   return (revisando ??= (async () => {
     await identificarPendientes()
     revisarDonde().catch((e) => console.error('dónde ver', e.message))   // va lento: no retrasa lo demás
+    revisarNoticias().catch((e) => console.error('noticias', e.message))
     if (!fuerza && Date.now() - (+ajuste('revisado') || 0) < 20 * 36e5) return
     const refs = sql('SELECT ref, tipo FROM items WHERE ref IS NOT NULL').all()
     const mios = refs.filter((r) => r.ref.startsWith('a')).map((r) => r.ref)
@@ -375,7 +417,8 @@ function revisar({ fuerza = false } = {}) {
     // Lo que seguías capítulo a capítulo y ya terminó pasa a visto.
     for (const it of sql('SELECT * FROM items WHERE ep > 0 AND ref IS NOT NULL').all()) {
       const vs = sql('SELECT parte FROM vistas WHERE uid = ?').all(it.uid).map((v) => v.parte)
-      const p = partesDe(it.ref).find((x) => x.estado !== 'por_estrenar' && !vs.includes(x.id))
+      // Del capítulo de la serie no se deduce nada sobre la película de antes.
+      const faltan = partesDe(it.ref).filter((x) => x.estado !== 'por_estrenar' && !vs.includes(x.id)), p = faltan.find((x) => x.id === it.en) ?? faltan[0]
       if (p?.estado === 'emitida' && p.eps && it.ep >= p.eps) enTransaccion(() => OPS.parte({ uid: it.uid, parte: p.id, vista: true }))
     }
     ponerAjuste('revisado', Date.now())

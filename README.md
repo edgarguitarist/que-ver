@@ -10,6 +10,8 @@ conexión.
   por lo que más va con tus gustos.
 - **Visto no es olvidado.** Se guarda qué temporadas viste. Si anuncian o estrenan otra, el título vuelve solo a la
   portada, con una etiqueta del día, el mes o la estación en que sale, y la app avisa con una notificación.
+- **Qué se anunció y dónde**: de lo que aún no sale, el tráiler, la noticia en español con su medio y fecha, y las cuentas
+  oficiales.
 - **Anota como te acuerdes**: en japonés, inglés o español, a medias o con faltas. Si el parecido no es claro no adivina:
   muestra las opciones y tú tocas la correcta.
 - **Cada ficha** trae sinopsis, tráiler, capturas, géneros, temporadas, capítulos, minutos por capítulo y duración total.
@@ -23,7 +25,7 @@ conexión.
   los releases de este repo.
 
 Los datos salen de [AniList](https://anilist.co) y [Kitsu](https://kitsu.app) (anime), de IMDb y Cinemeta (cine y
-series) y de [JustWatch](https://www.justwatch.com) (plataformas). Ninguno pide cuenta ni clave.
+series) de [JustWatch](https://www.justwatch.com) (plataformas) y de Google Noticias (anuncios). Ninguno pide cuenta ni clave.
 
 ## Poner en marcha
 
