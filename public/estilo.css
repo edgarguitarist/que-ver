@@ -105,6 +105,7 @@ section > h2 { margin-bottom: 11px; }
 .rec h2 { font-size: 17px; line-height: 1.2; }
 .rec p { font-size: 14px; color: var(--suave); margin-top: 4px; line-height: 1.35; }
 .rec .botones { margin-top: 10px; gap: 8px; }
+.rec .botones.cuatro { display: grid; grid-template-columns: 1fr 1fr; max-width: 260px; }
 .rec .boton { min-height: 44px; font-size: 14px; padding: 8px 12px; border-radius: 11px; }
 .rec > button { width: 100%; }
 
@@ -164,6 +165,7 @@ dialog.baja { background: none; }
 .calificar .estrellas button { font-size: 50px; padding: 6px 5px; }
 .palabra { font-weight: 700; font-size: 17px; min-height: 25px; }
 .calificar label { display: block; text-align: left; color: var(--suave); font-size: 14px; margin: 14px 0 14px; }
+.calificar .campo { background: #0c0d10; color: var(--tinta); }
 .calificar textarea { display: block; width: 100%; min-height: 76px; margin-top: 6px; padding: 12px 14px; border: 0; border-radius: 14px; background: #0c0d10; color: var(--tinta); font-size: 16px; line-height: 1.4; resize: vertical; }
 
 /* Filtros */

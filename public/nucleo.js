@@ -140,13 +140,17 @@ export function reabrir(partes, vistas, ep, en = null) {
   return { vistas: vistas.filter((v) => v !== String(p?.id)), ep: p?.estado === 'en_emision' ? Math.max(0, (p.emitidos ?? 0) - 1) : 0, en: p?.id ?? null }
 }
 
+const temporada = (p) => !['MOVIE', 'SPECIAL', 'OVA'].includes(p.formato)
+/** «Me quedé en esta»: las temporadas de antes que hay que dar por vistas. Las películas no, que no se sabe. */
+export const anteriores = (partes, vistas, parte) => partes.slice(0, Math.max(0, partes.findIndex((p) => p.id === parte)))
+  .filter((p) => p.estado === 'emitida' && temporada(p) && !vistas.includes(p.id)).map((p) => p.id)
+
 /**
  * «Ya lo vi» al elegir un título: cuenta ese y sus temporadas anteriores, no la saga entera (quien vio Naruto Shippuden
  * no vio Boruto) ni las películas de en medio, que no se sabe si se vieron.
  * Una serie de cine no se elige por temporada: ahí cuenta entera.
  */
 export function vistoHasta(partes, ref, vistas = [], item = {}) {
-  const temporada = (p) => !['MOVIE', 'SPECIAL', 'OVA'].includes(p.formato)
   const n = partes.findIndex((p) => p.id === ref), hasta = n < 0 ? partes : partes.slice(0, n + 1).filter((p) => p.id === ref || (temporada(p) && temporada(partes[n])))
   const va = enQueVas(item, partes, vistas)
   const vs = [...new Set([...vistas, ...hasta.filter((p) => p.estado === 'emitida').map((p) => p.id)])]
