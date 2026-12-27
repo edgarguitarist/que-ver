@@ -81,6 +81,7 @@ export function etiquetaEstreno({ d, m, a, estacion } = {}) {
 /**
  * partes: temporadas y películas de la saga, en orden:
  *   { id, nombre, eps, emitidos, min, estado: 'emitida' | 'en_emision' | 'por_estrenar', estreno, proximo: { n, en } }
+ * item: { estado, ep, en }: capítulos vistos de la parte `en`; sin ella, de la primera que falte.
  * Marcar algo como visto guarda QUÉ partes se vieron; si luego aparece otra, el título vuelve solo a «a medias».
  */
 export function enQueVas(item, partes, vistas) {
@@ -89,10 +90,10 @@ export function enQueVas(item, partes, vistas) {
   const hecha = (p) => v.has(String(p.id))
   const faltan = salidas.filter((p) => !hecha(p))
   const algo = salidas.some(hecha)
-  let sigue = faltan[0] ?? null
+  let sigue = faltan.find((p) => p.id === item.en) ?? faltan[0] ?? null
   let ep = sigue && item.ep > 0 ? item.ep : 0
   // Terminó la parte que iba siguiendo por capítulos: cuenta como vista.
-  if (sigue && sigue.estado === 'emitida' && sigue.eps && ep >= sigue.eps) { faltan.shift(); sigue = faltan[0] ?? null; ep = 0 }
+  if (sigue && sigue.estado === 'emitida' && sigue.eps && ep >= sigue.eps) { faltan.splice(faltan.indexOf(sigue), 1); sigue = faltan[0] ?? null; ep = 0 }
   const anunciada = partes.find((p) => p.estado === 'por_estrenar') ?? null
   const alDiaEnEmision = sigue?.estado === 'en_emision' && ep > 0 && ep >= (sigue.emitidos ?? 0)
 
@@ -104,7 +105,7 @@ export function enQueVas(item, partes, vistas) {
   else if (algo || ep > 0 || item.estado === 'viendo' || item.estado === 'visto') estado = salidas.length ? 'viendo' : 'pendiente'
   else estado = 'pendiente'
 
-  const minutos = faltan.reduce((t, p, i) => t + Math.max(0, (p.eps ?? p.emitidos ?? 0) - (i === 0 ? ep : 0)) * (p.min ?? 0), 0)
+  const minutos = faltan.reduce((t, p) => t + Math.max(0, (p.eps ?? p.emitidos ?? 0) - (p === sigue ? ep : 0)) * (p.min ?? 0), 0)
   const falta = faltan.some((p) => !(p.eps ?? p.emitidos) || !p.min)
   // «Nuevo» es lo que salió después de que lo diste por terminado, no lo que dejaste a medias.
   const nueva = item.estado === 'visto' && estado === 'viendo'
@@ -117,9 +118,41 @@ export const segunVistas = (partes, vistas) => (!vistas.length ? 'pendiente'
   : partes.every((p) => p.estado === 'por_estrenar' || vistas.includes(p.id)) ? 'visto' : 'viendo')
 
 /** Al ponerte al día con lo emitido cuenta como terminado: así los capítulos siguientes salen como nuevos. */
-export function segunEp(partes, vistas, n) {
-  const p = partes.find((x) => x.estado !== 'por_estrenar' && !vistas.includes(x.id))
+export function segunEp(partes, vistas, n, en) {
+  const faltan = partes.filter((x) => x.estado !== 'por_estrenar' && !vistas.includes(x.id)), p = faltan.find((x) => x.id === en) ?? faltan[0]
   return n > 0 && p?.estado === 'en_emision' && n >= (p.emitidos ?? Infinity) ? 'visto' : n > 0 ? 'viendo' : segunVistas(partes, vistas)
+}
+
+/** Marca o desmarca una temporada o película. Si no es la que vas viendo, no pierdes el capítulo. */
+export function marcarParte(item, partes, vistas, parte, vista) {
+  const vs = vistas.filter((v) => v !== parte).concat(vista ? parte : []), va = enQueVas(item, partes, vistas)
+  const sigue = va.ep > 0 && va.sigue !== parte
+  return { vistas: vs, ep: sigue ? va.ep : 0, en: sigue ? va.sigue : null, estado: sigue ? segunEp(partes, vs, va.ep, va.sigue) : segunVistas(partes, vs) }
+}
+
+/**
+ * «Viendo» sobre algo que ya figuraba terminado: reabre lo último que salió, para decir por qué capítulo vas.
+ * Si todavía faltaba algo por ver, no toca nada.
+ */
+export function reabrir(partes, vistas, ep, en = null) {
+  if (enQueVas({ estado: 'viendo', ep, en }, partes, vistas).estado === 'viendo') return { vistas, ep, en }
+  const salidas = partes.filter((p) => p.estado !== 'por_estrenar'), p = salidas.find((x) => !vistas.includes(String(x.id))) ?? salidas.pop()
+  return { vistas: vistas.filter((v) => v !== String(p?.id)), ep: p?.estado === 'en_emision' ? Math.max(0, (p.emitidos ?? 0) - 1) : 0, en: p?.id ?? null }
+}
+
+/**
+ * «Ya lo vi» al elegir un título: cuenta ese y sus temporadas anteriores, no la saga entera (quien vio Naruto Shippuden
+ * no vio Boruto) ni las películas de en medio, que no se sabe si se vieron.
+ * Una serie de cine no se elige por temporada: ahí cuenta entera.
+ */
+export function vistoHasta(partes, ref, vistas = [], item = {}) {
+  const temporada = (p) => !['MOVIE', 'SPECIAL', 'OVA'].includes(p.formato)
+  const n = partes.findIndex((p) => p.id === ref), hasta = n < 0 ? partes : partes.slice(0, n + 1).filter((p) => p.id === ref || (temporada(p) && temporada(partes[n])))
+  const va = enQueVas(item, partes, vistas)
+  const vs = [...new Set([...vistas, ...hasta.filter((p) => p.estado === 'emitida').map((p) => p.id)])]
+  const aire = hasta.find((p) => p.estado === 'en_emision' && p.emitidos)
+  const sigue = va.ep > 0 && !vs.includes(va.sigue)
+  return { vistas: vs, ep: aire ? aire.emitidos : sigue ? va.ep : 0, en: aire ? aire.id : sigue ? va.sigue : null, estado: aire ? 'visto' : segunVistas(partes, vs) }
 }
 
 // ---------- Filtro ----------

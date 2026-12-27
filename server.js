@@ -6,7 +6,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import * as F from './lib/fuentes.js'
-import { cumple, elegir, enQueVas, filtroLimpio, leerNota, normal, perfil, pesoGusto, puntuar, segunEp, segunVistas } from './public/nucleo.js'
+import { cumple, elegir, enQueVas, filtroLimpio, leerNota, marcarParte, normal, perfil, pesoGusto, puntuar, reabrir, segunEp, vistoHasta } from './public/nucleo.js'
 
 const AQUI = import.meta.dirname
 const PUERTO = Number(process.env.PUERTO ?? 4330)
@@ -33,6 +33,7 @@ if (db.prepare("SELECT 1 FROM pragma_table_info('items') WHERE name = 'gusto'").
   db.exec(`BEGIN; ALTER TABLE items ADD COLUMN estrellas INTEGER; ALTER TABLE items ADD COLUMN opinion TEXT;
     UPDATE items SET estrellas = CASE gusto WHEN 2 THEN 5 WHEN 1 THEN 4 WHEN -1 THEN 2 END; ALTER TABLE items DROP COLUMN gusto; COMMIT`)
 }
+if (!db.prepare("SELECT 1 FROM pragma_table_info('items') WHERE name = 'en'").get()) db.exec('ALTER TABLE items ADD COLUMN en TEXT')
 const q = {}
 const sql = (s) => (q[s] ??= db.prepare(s))
 const ajuste = (k) => sql('SELECT valor FROM ajustes WHERE clave = ?').get(k)?.valor
@@ -153,6 +154,14 @@ function marcarVistoTodo(uid, ref, hasta) {
   const aire = partesDe(ref).find((p) => p.estado === 'en_emision')
   if (aire && !hasta) sql('UPDATE items SET ep = ? WHERE uid = ?').run(aire.emitidos ?? 0, uid)
 }
+function marcarHasta(it, ref) {
+  const { uid } = it
+  const partes = partesDe(ref)
+  if (!partes.length) return sql("UPDATE items SET estado = 'visto' WHERE uid = ?").run(uid)
+  const r = vistoHasta(partes, ref, sql('SELECT parte FROM vistas WHERE uid = ?').all(uid).map((v) => v.parte), it)
+  for (const v of r.vistas) sql('INSERT OR IGNORE INTO vistas VALUES (?,?)').run(uid, v)
+  sql('UPDATE items SET ep = ?, en = ?, estado = ? WHERE uid = ?').run(r.ep, r.en, r.estado, uid)
+}
 async function asignar(uid, ref, tipo) {
   const f = await traerFicha(ref, tipo)
   const it = sql('SELECT * FROM items WHERE uid = ?').get(uid)
@@ -162,16 +171,17 @@ async function asignar(uid, ref, tipo) {
   if (otro) {
     // Ya lo tenías (con otro nombre o por otra temporada): se queda el de antes, con lo visto de los dos.
     enTransaccion(() => {
-      if (it.estado === 'visto' || it.estado === 'viendo') sql('UPDATE items SET estado = ?, cambiado = ? WHERE uid = ?').run(it.estado, Date.now(), otro.uid)
+      if (it.estado === 'visto') marcarHasta(otro, f.ref)
+      if (it.estado === 'viendo') OPS.estado({ uid: otro.uid, estado: 'viendo' })
+      sql('UPDATE items SET cambiado = ? WHERE uid = ?').run(Date.now(), otro.uid)
       if (it.estrellas) sql('UPDATE items SET estrellas = ?, opinion = COALESCE(?, opinion) WHERE uid = ?').run(it.estrellas, it.opinion, otro.uid)
-      if (it.estado === 'visto') sql('INSERT OR IGNORE INTO vistas VALUES (?,?)').run(otro.uid, partesDe(f.ref).find((p) => p.id === f.ref)?.id ?? partesDe(f.ref)[0]?.id ?? f.ref)
       sql('DELETE FROM items WHERE uid = ?').run(uid)
     })
     return { ...otro, yaEstaba: true }
   }
   enTransaccion(() => {
     sql('UPDATE items SET ref = ?, tipo = ?, candidatos = NULL, buscado = ? WHERE uid = ?').run(f.ref, f.tipo, Date.now(), uid)
-    if (it.estado === 'visto') marcarVistoTodo(uid, f.ref)
+    if (it.estado === 'visto') marcarHasta({ uid }, f.ref)
   })
   await mirarDonde(f)
   return sql('SELECT * FROM items WHERE uid = ?').get(uid)
@@ -208,22 +218,31 @@ const OPS = {
     if (!ESTADOS.has(estado)) throw new Error('Estado no válido')
     const it = sql('SELECT * FROM items WHERE uid = ?').get(uid)
     if (!it) return
-    if (estado === 'pendiente') { sql('DELETE FROM vistas WHERE uid = ?').run(uid); sql('UPDATE items SET ep = 0 WHERE uid = ?').run(uid) }
+    if (estado === 'pendiente') { sql('DELETE FROM vistas WHERE uid = ?').run(uid); sql('UPDATE items SET ep = 0, en = NULL WHERE uid = ?').run(uid) }
     if (estado === 'visto' && it.ref) marcarVistoTodo(uid, it.ref)
+    if (estado === 'viendo' && it.ref) {
+      const vs = sql('SELECT parte FROM vistas WHERE uid = ?').all(uid).map((v) => v.parte), r = reabrir(partesDe(it.ref), vs, it.ep, it.en)
+      for (const v of vs) if (!r.vistas.includes(v)) sql('DELETE FROM vistas WHERE uid = ? AND parte = ?').run(uid, v)
+      sql('UPDATE items SET ep = ?, en = ? WHERE uid = ?').run(r.ep, r.en, uid)
+    }
     sql('UPDATE items SET estado = ? WHERE uid = ?').run(estado, uid)
   },
   parte({ uid, parte, vista }) {
     const it = sql('SELECT * FROM items WHERE uid = ?').get(uid)
     if (!it) return
+    const r = marcarParte(it, it.ref ? partesDe(it.ref) : [], sql('SELECT parte FROM vistas WHERE uid = ?').all(uid).map((v) => v.parte), String(parte), !!vista)
     if (vista) sql('INSERT OR IGNORE INTO vistas VALUES (?,?)').run(uid, texto(String(parte), 20))
     else sql('DELETE FROM vistas WHERE uid = ? AND parte = ?').run(uid, String(parte))
-    const vs = sql('SELECT parte FROM vistas WHERE uid = ?').all(uid).map((v) => v.parte)
-    sql('UPDATE items SET ep = 0, estado = ? WHERE uid = ?').run(segunVistas(it.ref ? partesDe(it.ref) : [], vs), uid)
+    sql('UPDATE items SET ep = ?, en = ?, estado = ? WHERE uid = ?').run(r.ep, r.en, r.estado, uid)
   },
-  ep({ uid, n }) {
+  ep({ uid, n, parte }) {
     if (!Number.isInteger(n) || n < 0 || n > 5000) throw new Error('Capítulo no válido')
     const it = sql('SELECT * FROM items WHERE uid = ?').get(uid)
-    if (it) sql('UPDATE items SET ep = ?, estado = ? WHERE uid = ?').run(n, segunEp(it.ref ? partesDe(it.ref) : [], sql('SELECT parte FROM vistas WHERE uid = ?').all(uid).map((v) => v.parte), n), uid)
+    if (!it) return
+    const ps = it.ref ? partesDe(it.ref) : [], vs = sql('SELECT parte FROM vistas WHERE uid = ?').all(uid).map((v) => v.parte)
+    // Las versiones anteriores de la app no dicen de qué temporada es el capítulo: es de la que mostraban.
+    const en = ps.some((p) => p.id === parte) ? parte : enQueVas(it, ps, vs).sigue
+    sql('UPDATE items SET ep = ?, en = ?, estado = ? WHERE uid = ?').run(n, en, parte && !n ? 'viendo' : segunEp(ps, vs, n, en), uid)
   },
   calificar({ uid, estrellas, opinion }) {
     if (estrellas !== null && ![1, 2, 3, 4, 5].includes(estrellas)) throw new Error('Calificación no válida')
@@ -268,7 +287,7 @@ function estadoCompleto() {
     const vs = (vistas.get(it.uid) ?? []).map((v) => v.parte)
     return {
       uid: it.uid, nota: it.nota, tipo: it.tipo, estrellas: it.estrellas, opinion: it.opinion, creado: it.creado, cambiado: it.cambiado, ref: it.ref,
-      candidatos: it.candidatos ? JSON.parse(it.candidatos) : null, buscado: !!it.buscado, base: { estado: it.estado, ep: it.ep },
+      candidatos: it.candidatos ? JSON.parse(it.candidatos) : null, buscado: !!it.buscado, base: { estado: it.estado, ep: it.ep, en: it.en },
       ficha: breve(fichas.get(it.ref)), partes, vistas: vs, ...enQueVas(it, partes, vs),
     }
   })

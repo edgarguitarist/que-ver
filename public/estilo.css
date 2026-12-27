@@ -144,7 +144,9 @@ dialog::backdrop { background: #000000b3; }
 .marca-v[aria-pressed=true] { background: var(--tinta); color: var(--fondo); box-shadow: none; }
 .caps { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
 .caps button { width: 46px; height: 44px; border-radius: 12px; background: var(--caja2); font-size: 22px; font-weight: 700; }
-.caps output { min-width: 82px; text-align: center; font-weight: 700; }
+.caps label { font-weight: 700; white-space: nowrap; }
+.caps input { margin-right: 6px; width: 62px; height: 44px; border: 0; border-radius: 12px; background: var(--caja); text-align: center; font-weight: 700; font-size: 17px; appearance: textfield; }
+.caps input::-webkit-inner-spin-button { display: none; }
 
 /* Hojas que suben desde abajo: filtros y calificar */
 dialog.baja { background: none; }

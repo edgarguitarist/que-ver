@@ -9,6 +9,10 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
   Todo cruce malo que aparezca se añade como caso a `lib/nucleo.test.js`.
 - **«Visto» se guarda por temporada** (tabla `vistas`), y el estado que se muestra se calcula (`enQueVas`). No añadir un
   «visto» global: es justo lo que hacía olvidar las temporadas nuevas.
+- **«Ya lo vi» marca lo elegido y sus temporadas anteriores, nunca la saga entera ni las películas** (`vistoHasta`): Edgar
+  eligió Naruto Shippuden y le salió Boruto como visto. `en` guarda de qué temporada es el capítulo, para poder ir por la
+  serie sin haber visto la película de antes. Lo que cambia estados vive en `nucleo.js` y lo usan pantalla y servidor.
+- En Anotar solo se guarda al tocar un título o el botón de abajo. Todo botón dentro de un formulario lleva `type="button"`.
 - La web y la app mandan la misma cola de operaciones a `/api/sync`. Cada una lleva un `id`; repetirla no hace nada.
   La pantalla las aplica al instante (`LOCAL` en `app.js`) y la respuesta del servidor manda: si cambia una, cambiar la otra.
 - «Dónde verlo» es la API interna de JustWatch para Ecuador. Solo devuelve lo disponible en el país, así que «sin

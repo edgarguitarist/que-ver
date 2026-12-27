@@ -1,4 +1,4 @@
-import { cumple, enQueVas, filtroLimpio, normal, segunEp, segunVistas } from './nucleo.js'
+import { cumple, enQueVas, filtroLimpio, marcarParte, normal, reabrir, segunEp } from './nucleo.js'
 
 // ---------- Conexión: fetch en la web; en la app de Android, el puente nativo (sin límites de red local) ----------
 const nativo = window.Nativo
@@ -29,11 +29,12 @@ const LOCAL = {
   agregar: (c) => datos.items.some((i) => i.uid === c.uid) || datos.items.unshift(recalcular({ uid: c.uid, nota: c.nota, tipo: c.tipo, estrellas: null, opinion: null, creado: Date.now(), base: { estado: c.estado ?? 'pendiente', ep: 0 }, partes: [], vistas: [], ficha: c.ficha, porque: [] })),
   estado: (c, i) => {
     i.base.estado = c.estado
-    if (c.estado === 'pendiente') { i.vistas = []; i.base.ep = 0 }
+    if (c.estado === 'pendiente') { i.vistas = []; i.base.ep = 0; i.base.en = null }
+    if (c.estado === 'viendo') { const r = reabrir(i.partes, i.vistas, i.base.ep, i.base.en); i.vistas = r.vistas; i.base.ep = r.ep; i.base.en = r.en }
     if (c.estado === 'visto') { i.vistas = i.partes.filter((p) => p.estado === 'emitida').map((p) => p.id); i.base.ep = i.partes.find((p) => p.estado === 'en_emision')?.emitidos ?? 0 }
   },
-  parte: (c, i) => { i.vistas = i.vistas.filter((v) => v !== c.parte).concat(c.vista ? c.parte : []); i.base = { estado: segunVistas(i.partes, i.vistas), ep: 0 } },
-  ep: (c, i) => { i.base = { estado: segunEp(i.partes, i.vistas, c.n), ep: c.n } },
+  parte: (c, i) => { const { vistas, ...base } = marcarParte(i.base, i.partes, i.vistas, c.parte, c.vista); i.vistas = vistas; i.base = base },
+  ep: (c, i) => { i.base = { estado: c.n ? segunEp(i.partes, i.vistas, c.n, c.parte) : 'viendo', ep: c.n, en: c.parte } },
   calificar: (c, i) => { i.estrellas = c.estrellas; i.opinion = c.opinion || null },
   borrar: (c) => { datos.items = datos.items.filter((i) => i.uid !== c.uid) },
   identificar: (c, i) => { i.candidatos = null; i.buscado = false },
@@ -59,8 +60,9 @@ function guardarCola() { guardar('cola', cola); nativo?.guardarCola(JSON.stringi
 async function sincronizar() {
   if (mandando) return
   mandando = true
+  let van = []
   try {
-    const van = [...cola]
+    van = [...cola]
     const r = van.length ? await pedir('/api/sync', { cambios: van }) : await pedir('/api/estado')
     // Un «identificar» que falló por red se guarda; los demás errores no se arreglan repitiendo.
     const repetir = new Set((r.errores ?? []).filter((e) => e.reintentar).map((e) => e.id))
@@ -74,7 +76,7 @@ async function sincronizar() {
     guardarCola(); guardar('datos', datos)
   } catch (e) { enLinea = false; if (!cargado) console.warn(e) } finally { mandando = false }
   pintar()
-  if (enLinea && (cola.length || datos.items.some((i) => !i.ref && !i.buscado))) setTimeout(sincronizar, 5000)
+  if (enLinea && (cola.length || datos.items.some((i) => !i.ref && !i.buscado))) setTimeout(sincronizar, cola.some((c) => !van.includes(c)) ? 0 : 5000)   // lo hecho mientras tanto sale ya; lo que falló, más tarde
 }
 async function cargarRecos() {
   try { recos = await pedir(`/api/parati?f=${encodeURIComponent(JSON.stringify(f.parati))}`); guardar('recos', recos) } catch { if (!recos) recos = { error: true } }
@@ -134,7 +136,8 @@ function abajo(i) {
 }
 const card = (i) => `<a class="card" href="${enlace(i)}"><span class="port"><span class="sin">${esc(titulo(i))}</span>${imagen(i.ficha?.portada)}${i.estrellas ? `<span class="punt mia" aria-label="Le pusiste ${i.estrellas} de 5">Tú ${ICONO.estrella}${i.estrellas}</span>` : i.ficha?.nota ? `<span class="punt">${ICONO.estrella}${decimal(i.ficha.nota)}</span>` : ''}${abajo(i)}</span><b>${esc(titulo(i))}</b><small>${esc(medida(i))}</small></a>`
 const tira = (i, pie, chapa = '') => `<a class="tira" href="${enlace(i)}"><span class="ancha"><span class="sin">${esc(titulo(i))}</span>${imagen(apaisada(i.ficha), i.ficha?.portada)}${chapa}</span><b>${esc(titulo(i))}</b><small>${esc(pie)}</small></a>`
-const chip = (a, v, txt, on, n) => `<button class="chip" data-a="${a}" data-x="${esc(v)}" aria-pressed="${on}">${esc(txt)}${n != null ? `<small>${n}</small>` : ''}</button>`
+// type="button": dentro del formulario de Anotar, sin él, tocar una opción guardaba el título.
+const chip = (a, v, txt, on, n) => `<button type="button" class="chip" data-a="${a}" data-x="${esc(v)}" aria-pressed="${on}">${esc(txt)}${n != null ? `<small>${n}</small>` : ''}</button>`
 
 // ---------- Vistas ----------
 const f = { estado: 'pendiente', orden: 'afin', q: '', tipoR: 'anime', ...leer('filtros', {}) }
@@ -231,7 +234,7 @@ function ficha(i) {
     ${i.partes.length && (!peli || i.anunciada) ? `<section><h2>Temporadas</h2><ul class="partes">${i.partes.map((p) => {
       const fut = p.estado === 'por_estrenar', max = p.eps ?? p.emitidos ?? 999
       return `<li><div><b>${esc(p.nombre)}</b><small>${esc([p.titulo && p.titulo !== x.titulo && p.titulo, p.eps && p.eps > 1 && `${p.eps} caps`, p.min && `${p.min} min`, !fut && p.estreno.texto, p.estado === 'en_emision' && `en emisión${p.proximo ? `, cap. ${p.proximo.n} el ${fecha(p.proximo.en)}` : ''}`].filter(Boolean).join(' · '))}</small>
-        ${p.id === i.sigue && !peli && p.formato !== 'MOVIE' ? `<div class="caps"><button data-a="ep" ${u} data-x="${Math.max(0, i.ep - 1)}" aria-label="Un capítulo menos">−</button><output>${i.ep} de ${max === 999 ? '?' : max}</output><button data-a="ep" ${u} data-x="${Math.min(max, i.ep + 1)}" aria-label="Vi un capítulo más">+</button></div>` : ''}</div>
+        ${p.id === i.sigue && !peli && p.formato !== 'MOVIE' ? `<div class="caps"><button data-a="ep" ${u} data-x="${Math.max(0, i.ep - 1)}" aria-label="Un capítulo menos">−</button><label><input id="cap" onfocus="this.select()" type="number" inputmode="numeric" enterkeyhint="done" min="0" max="${max}" ${u} value="${i.ep}" aria-label="Capítulos que llevas vistos"> de ${max === 999 ? '?' : max}</label><button data-a="ep" ${u} data-x="${Math.min(max, i.ep + 1)}" aria-label="Vi un capítulo más">+</button></div>` : !fut && !peli && p.formato !== 'MOVIE' && p.eps !== 1 && !i.vistas.includes(p.id) ? `<button class="enlace" data-a="voy" ${u} data-x="${esc(p.id)}">Voy por esta</button>` : ''}</div>
         ${fut ? etiqueta(p) : `<button class="marca-v" data-a="parte" ${u} data-x="${esc(p.id)}" aria-pressed="${i.vistas.includes(p.id)}" aria-label="${esc(p.nombre)} vista">${ICONO.tilde}</button>`}</li>`
     }).join('')}</ul></section>` : ''}
     ${equipoDe(x)}
@@ -376,17 +379,27 @@ const conexion = () => `<div class="ficha">${CERRAR}<section style="padding-top:
 const nuevo = { nota: '', tipo: leer('ultimoTipo', 'anime'), estado: 'pendiente', corrige: null }
 function anotar() {
   return `<div class="ficha">${CERRAR}<section style="padding-top:calc(24px + env(safe-area-inset-top))"><h1 style="margin-right:56px">${nuevo.corrige ? 'Buscar con otro nombre' : 'Anotar'}</h1>
-    <form data-a="anotar" style="margin-top:16px"><input id="nota" class="campo" placeholder="Nombre, como te acuerdes" aria-label="Nombre" maxlength="200" autocomplete="off" enterkeyhint="done" value="${esc(nuevo.nota)}">
+    <form data-a="anotar" style="margin-top:16px"><input id="nota" class="campo" placeholder="Nombre, como te acuerdes" aria-label="Nombre" maxlength="200" autocomplete="off" enterkeyhint="search" value="${esc(nuevo.nota)}">
     <div class="chips">${Object.entries({ anime: 'Anime', pelicula: 'Película', serie: 'Serie', '': 'No sé' }).map(([v, t]) => chip('n-tipo', v, t, nuevo.tipo === v)).join('')}</div>
     ${nuevo.corrige ? '' : `<div class="chips">${Object.entries({ pendiente: 'Quiero verlo', viendo: 'Lo estoy viendo', visto: 'Ya lo vi' }).map(([v, t]) => chip('n-estado', v, t, nuevo.estado === v)).join('')}</div>`}
     <p class="suave" style="margin-top:20px" id="pista"></p><div class="res" id="res"></div>
     <button class="boton lleno" style="margin-top:14px" id="asi">${nuevo.corrige ? 'Buscar de nuevo' : 'Anotarlo así y buscarlo después'}</button></form></section></div>`
 }
+/** De un resultado que ya está en la lista: si se vio, se está viendo o falta. En una saga, cada temporada por separado. */
+function comoLoTengo(c) {
+  const i = datos.items.find((z) => z.uid === c.tengo), toda = !parte(i ?? { partes: [] }, c.ref)
+  if (!i) return 'En tu lista'
+  if (i.vistas.includes(c.ref) || (toda && ['visto', 'espera'].includes(i.estado))) return 'Ya lo viste'
+  if (i.estado === 'abandonado') return 'Lo dropeaste'
+  if (toda && c.tipo === 'anime') return 'Extra de uno que tienes'
+  if (toda || i.sigue === c.ref) { if (i.estado === 'viendo') return 'Lo estás viendo'; if (i.estado === 'espera') return 'Vas al día' }
+  return 'Lo tienes por ver'
+}
 function pintarResultados() {
   const r = document.getElementById('res'), p = document.getElementById('pista')
   if (!r) return
   p.textContent = enLinea === false ? 'Sin conexión con tu PC: anótalo igual y se busca solo cuando vuelvas a casa.' : buscando ? 'Buscando…' : resultados?.length ? '¿Es alguno de estos?' : resultados && nuevo.nota.length > 2 ? 'No encontré nada parecido. Revisa el nombre, o anótalo y queda por identificar.' : ''
-  r.innerHTML = (resultados ?? []).map((c, k) => `<button type="button" data-a="elegir" data-x="${k}"><span class="port">${imagen(c.portada)}</span><span><b>${esc(c.titulo)}</b><small>${esc([c.anio, c.tipo === 'anime' ? 'Anime' : TIPOS[c.tipo]?.replace(/s$/, ''), c.detalle].filter(Boolean).join(' · '))}</small></span>${c.tengo ? '<small>Ya lo tienes</small>' : ''}</button>`).join('')
+  r.innerHTML = (resultados ?? []).map((c, k) => `<button type="button" data-a="elegir" data-x="${k}"><span class="port">${imagen(c.portada)}</span><span><b>${esc(c.titulo)}</b><small>${esc([c.anio, c.tipo === 'anime' ? 'Anime' : TIPOS[c.tipo]?.replace(/s$/, ''), c.detalle].filter(Boolean).join(' · '))}</small></span>${c.tengo ? `<small>${comoLoTengo(c)}</small>` : ''}</button>`).join('')
 }
 let reloj = 0
 function buscarNuevo() {
@@ -423,7 +436,9 @@ function pintar() {
   else if (x === '+') d = previaHoja.includes('data-a="anotar"') ? previaHoja : anotar()
   else if (x?.startsWith('reco:')) { const r = recoDe(x.slice(5)); d = r ? fichaReco(r) : '' }
   else if (x) { const i = datos.items.find((z) => z.uid === x); d = i ? ficha(i) : '' }
-  if (d !== previaHoja) {
+  // Con un capítulo a medio escribir no se toca la ficha: la respuesta de la PC borraría el número.
+  const cap = document.activeElement?.id === 'cap' ? document.activeElement : null
+  if (d !== previaHoja && !(cap && d && hoja.dataset.x === x && cap.value !== cap.defaultValue)) {
     const y = hoja.scrollTop, misma = hoja.dataset.x === x, z = hoja.querySelector('.sube')?.scrollTop
     hoja.innerHTML = previaHoja = d; hoja.scrollTop = misma ? y : 0; hoja.dataset.x = x ?? ''
     if (misma && z) hoja.querySelector('.sube').scrollTop = z
@@ -477,8 +492,9 @@ const HACER = {
   parte: (b) => { const vista = b.getAttribute('aria-pressed') !== 'true'; cambiar('parte', { uid: b.dataset.u, parte: b.dataset.x, vista }); if (vista) preguntarVoto(b.dataset.u) },
   ep: (b) => {
     const uid = b.dataset.u, n = +b.dataset.x, i = datos.items.find((z) => z.uid === uid), p = parte(i, i.sigue)
-    if (p.estado === 'emitida' && p.eps && n >= p.eps) { cambiar('parte', { uid, parte: p.id, vista: true }); avisar(`${p.nombre} terminada`); preguntarVoto(uid) } else cambiar('ep', { uid, n })
+    if (p.estado === 'emitida' && p.eps && n >= p.eps) { cambiar('parte', { uid, parte: p.id, vista: true }); avisar(`${p.nombre} terminada`); preguntarVoto(uid) } else cambiar('ep', { uid, n, parte: p.id })
   },
+  voy: (b) => cambiar('ep', { uid: b.dataset.u, n: 0, parte: b.dataset.x }),
   // Dos toques para borrar: el primero solo cambia el texto del botón.
   borrar: (b) => { if (b.dataset.seguro) { cambiar('borrar', { uid: b.dataset.u }); avisar('Quitado') } else { b.dataset.seguro = 1; b.textContent = 'Toca otra vez para quitarlo'; return false } },
   'n-tipo': (b) => { nuevo.tipo = b.dataset.x; guardar('ultimoTipo', nuevo.tipo); marcar(b); buscarNuevo(); return false },
@@ -512,6 +528,8 @@ hoja.addEventListener('click', (e) => {
   hoja.querySelector('.video')?.remove()
   t.closest('.dos').insertAdjacentHTML('beforebegin', `<iframe class="video" src="https://www.youtube-nocookie.com/embed/${esc(t.dataset.t)}?autoplay=1" title="Tráiler" allow="autoplay; fullscreen; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`)
 })
+// Enter en el nombre solo esconde el teclado: se guarda al tocar el título, o con el botón de abajo.
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'nota') { e.preventDefault(); e.target.blur() } })
 document.addEventListener('submit', (e) => {
   e.preventDefault()
   if (e.target.dataset.a === 'conectar') { const d = document.getElementById('direccion').value.trim(); if (d) usarPc(d); return }
@@ -543,7 +561,15 @@ function moverBarra(b) {
   document.getElementById('t-tmax').textContent = textoTiempo(q.tmax); document.getElementById('t-anios').textContent = textoAnios(q); document.getElementById('ver-n').textContent = textoVer(v)
 }
 const llenar = (b) => b.style.setProperty('--p', `${((b.value - b.min) / (b.max - b.min)) * 100}%`)
-document.addEventListener('change', (e) => { if (e.target.dataset.r) { filtrar(() => {}); guardar('filtros', { ...f, q: '' }); pintar() } })
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'cap') {
+    const n = Math.round(+e.target.value)
+    if (e.target.value === '' || !(n >= 0)) e.target.value = e.target.defaultValue
+    else { e.target.defaultValue = e.target.value; HACER.ep({ dataset: { u: e.target.dataset.u, x: Math.min(n, +e.target.max) } }) }
+    return
+  }
+  if (e.target.dataset.r) { filtrar(() => {}); guardar('filtros', { ...f, q: '' }); pintar() }
+})
 hoja.addEventListener('cancel', (e) => { e.preventDefault(); cerrar() })
 hoja.addEventListener('click', (e) => { if (e.target === hoja || e.target.classList.contains('velo')) cerrar() })
 let vistaPrevia = vista().v
