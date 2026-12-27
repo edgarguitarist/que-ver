@@ -116,9 +116,10 @@ const ICONO = {
   cerrar: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 10.600 5.300-5.300 1.400 1.400-5.300 5.300 5.300 5.300-1.400 1.400-5.300-5.300-5.300 5.300-1.400-1.400 5.300-5.300-5.300-5.300 1.400-1.400z"/></svg>',
 }
 const CERRAR = `<button class="cerrar" data-a="cerrar" aria-label="Cerrar">${ICONO.cerrar}</button>`
-const decimal = (n) => (n / 10).toFixed(1).replace('.', ',')
-/** Nota del público sobre 10 (AniList o IMDb). Las estrellas de 1 a 5 son solo tuyas. */
-const nota = (x) => (x?.nota ? `<span class="nota" aria-label="Nota del público ${decimal(x.nota)} de 10">${ICONO.estrella}${decimal(x.nota)}</span>` : '')
+// Las fuentes puntúan de 0 a 100; aquí se ve sobre 5, la misma escala de tus estrellas.
+const decimal = (n) => (Math.round(n / 2) / 10).toFixed(1).replace('.', ',')
+/** Nota del público (AniList o IMDb): una estrella y su número. Las cinco estrellas que se tocan son las tuyas. */
+const nota = (x) => (x?.nota ? `<span class="nota" aria-label="Nota del público ${decimal(x.nota)} de 5">${ICONO.estrella}${decimal(x.nota)}</span>` : '')
 // Si una imagen ya no existe, prueba la de respaldo y, si no, deja ver el nombre que hay debajo.
 const imagen = (url, respaldo, clase = '') => (url ? `<img src="${esc(url)}" alt="" class="${clase}${/i\.ytimg/.test(url) ? ' yt' : ''}" loading="lazy" decoding="async" referrerpolicy="no-referrer"${respaldo && respaldo !== url ? ` data-r="${esc(respaldo)}"` : ''} onerror="if(this.dataset.r){this.src=this.dataset.r;this.removeAttribute('data-r')}else this.remove()">` : '')
 const grande = (u) => u?.replace('metahub.space/poster/small/', 'metahub.space/poster/large/')
@@ -222,7 +223,7 @@ function ficha(i) {
       ${principal || x.trailer ? `<div class="dos">${principal}${trailer(x)}</div>` : ''}
       <div class="estados">${est('pendiente', 'Por ver')}${peli ? '' : est('viendo', 'Viendo')}${est('visto', peli ? 'Vista' : 'Terminado')}${est('abandonado', 'Dropeado')}</div>
       ${situacion(i) ? `<p style="margin-top:12px">${esc(situacion(i))}</p>` : ''}
-      <div class="voto"><div><small>Tu calificación</small>${estrellasDe(i.estrellas, i.uid, 'votar')}</div>${x.nota ? `<div class="publico"><small>${i.tipo === 'anime' ? 'AniList' : 'IMDb'}</small><b>${decimal(x.nota)}</b></div>` : ''}</div>
+      <div class="voto"><div><small>Tu calificación</small>${estrellasDe(i.estrellas, i.uid, 'votar')}</div>${x.nota ? `<div class="publico"><small>${i.tipo === 'anime' ? 'AniList' : 'IMDb'}</small><b aria-label="${decimal(x.nota)} de 5">${decimal(x.nota)}</b><span class="medias" aria-hidden="true">${ICONO.estrella.repeat(5)}<span style="width:${Math.round(x.nota / 10) * 10}%">${ICONO.estrella.repeat(5)}</span></span></div>` : ''}</div>
       ${i.opinion ? `<p class="opinion">«${esc(i.opinion)}»</p>` : ''}</section>
     ${trata(x)}
     ${peli ? '' : `<section><div class="datos">${[[temporadas(i), temporadas(i) === 1 ? 'temporada' : 'temporadas'], [caps, caps === 1 ? 'capítulo' : 'capítulos'], [x.min && `${x.min} min`, 'por capítulo'], [total && duracion(total), 'en total'], [i.minutos && i.minutos !== total && duracion(i.minutos), 'te falta']].filter(([v]) => v).map(([v, t]) => `<div><b>${esc(v)}</b>${t}</div>`).join('')}</div></section>`}

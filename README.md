@@ -17,7 +17,7 @@ conexión.
   defecto, `EC`).
 - **Filtros** por tiempo, años, tipo, géneros (pedir o excluir), estudio, director o actor y plataforma, en Hoy, Mi lista y
   Para ti. Cada estudio o persona tiene su página: lo que ya tienes y qué más ha hecho.
-- **Calificaciones** de 1 a 5 estrellas con una nota tuya, junto a la del público (AniList o IMDb).
+- **Calificaciones** de 1 a 5 estrellas con una nota tuya, junto a la del público (AniList o IMDb) en la misma escala.
 - **Para ti**: recomendaciones según lo que guardas, terminas y puntúas.
 - **App de Android**: abre sin conexión, y lo anotado fuera de casa se manda solo al volver a la red. Se actualiza desde
   los releases de este repo.

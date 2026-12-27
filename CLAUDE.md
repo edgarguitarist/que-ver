@@ -25,7 +25,8 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
 
 - Diseño «Cartelera», elegido por Edgar entre cuatro (26-dic-2026): fondo casi negro, la imagen manda, blanco para la
   acción y amarillo solo para notas. Botones **con texto, no iconos sueltos** (los de «i» y flecha no se entendían).
-  Las estrellas de 1 a 5 son suyas; la nota sobre 10 es la del público. No mezclarlas.
+  Las estrellas que se tocan son suyas; la nota del público (AniList, IMDb) se guarda de 0 a 100 y se muestra sobre 5,
+  en la misma escala, porque verla sobre 10 le confundía. No mezclarlas.
 
 - Filtro: `cumple` en `public/nucleo.js` vale para la web, la app y el servidor. Lo que no tiene el dato por el que se
   filtra no pasa. Mientras se arrastra una barra no se repinta la hoja, porque se cortaría el gesto.
