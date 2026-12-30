@@ -12,13 +12,22 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
 - **«Ya lo vi» marca lo elegido y sus temporadas anteriores, nunca la saga entera ni las películas** (`vistoHasta`): Edgar
   eligió Naruto Shippuden y le salió Boruto como visto. `en` guarda de qué temporada es el capítulo, para poder ir por la
   serie sin haber visto la película de antes. Lo que cambia estados vive en `nucleo.js` y lo usan pantalla y servidor.
+  Sí entran las temporadas que son la misma serie con un número más (`continua`): de Attack on Titan solo se marcaba la
+  primera (29-dic-2026). Para lo demás, la hoja de calificar pregunta hasta qué temporada.
 - En Anotar solo se guarda al tocar un título o el botón de abajo. Todo botón dentro de un formulario lleva `type="button"`.
+  **No se cierra al guardar**: Edgar anota varios seguidos. Volver a tocar un título lo cambia al estado elegido, y las
+  etiquetas de los resultados dicen lo mismo que los botones (`COMO`).
+- Calificar, «en qué te quedaste» y la imagen en grande se abren en `#encimera`, encima de la ficha (`#hoja`), que no se
+  repinta ni se cierra. El hueco de la barra de desplazamiento queda reservado para que la lista no salte al abrirlas.
 - La web y la app mandan la misma cola de operaciones a `/api/sync`. Cada una lleva un `id`; repetirla no hace nada.
   La pantalla las aplica al instante (`LOCAL` en `app.js`) y la respuesta del servidor manda: si cambia una, cambiar la otra.
 - «Dónde verlo» es la API interna de JustWatch para Ecuador. Solo devuelve lo disponible en el país, así que «sin
   resultado» casi siempre significa que no está. **Consultarla despacio**: el 26-dic-2026 respondió 403 tras unas 700
   consultas seguidas; ante un rechazo se pausa dos días, no se intenta esquivar. `mismaObra` impide tomar la plataforma de otra obra: el id de IMDb en
   cine; el título original y el año en anime, y si no, el id de IMDb.
+- **Nombres:** en cine manda el español de Latinoamérica (JustWatch `es-419`; lo que no conoce, Wikidata). En anime el
+  principal sigue siendo el inglés y la ficha muestra español, inglés y japonés, sin repetir los iguales. JustWatch se
+  consulta de ocho en ocho títulos por petición (`dondeVerVarios`).
 - El navegador interno de Android puede ser viejo (el del emulador no tiene `Object.groupBy`): probar siempre en la app.
 - **Noticias de anuncios** (`lib/noticias.js`): RSS de Google Noticias, solo para lo que aún no sale, una consulta cada 3 s y
   una vez por semana. Solo pasan medios de la lista `MEDIOS` que nombren la obra y la temporada correcta; ni rumores ni
@@ -34,7 +43,9 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
 - Diseño «Cartelera», elegido por Edgar entre cuatro (26-dic-2026): fondo casi negro, la imagen manda, blanco para la
   acción y amarillo solo para notas. Botones **con texto, no iconos sueltos** (los de «i» y flecha no se entendían).
   Las estrellas que se tocan son suyas; la nota del público (AniList, IMDb) se guarda de 0 a 100 y se muestra sobre 5,
-  en la misma escala, porque verla sobre 10 le confundía. No mezclarlas.
+  en la misma escala, porque verla sobre 10 le confundía. No mezclarlas: en la portada, la suya a la izquierda y la del
+  público a la derecha. Opciones que se excluyen van en una pieza (`segmento`) y las que se suman, en casillas (`opc`): las
+  píldoras sueltas no le gustaron.
 
 - Filtro: `cumple` en `public/nucleo.js` vale para la web, la app y el servidor. Lo que no tiene el dato por el que se
   filtra no pasa. Mientras se arrastra una barra no se repinta la hoja, porque se cortaría el gesto.

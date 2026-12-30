@@ -96,28 +96,49 @@ function partesDe(ref) {
 
 // ---------- Dónde verlo ----------
 const donde = new Map(sql('SELECT * FROM donde').all().map((r) => [r.ref, { ...JSON.parse(r.datos), al: r.al }]))
-async function traerDonde(f) {
-  const d = (await F.dondeVer(f)) ?? { donde: null }
-  donde.set(f.ref, { ...d, al: Date.now() })
-  sql('INSERT INTO donde VALUES (?,?,?) ON CONFLICT DO UPDATE SET datos = excluded.datos, al = excluded.al').run(f.ref, JSON.stringify(d), Date.now())
+function guardarDonde(ref, d, al = Date.now()) {
+  donde.set(ref, { ...d, al })
+  sql('INSERT INTO donde VALUES (?,?,?) ON CONFLICT DO UPDATE SET datos = excluded.datos, al = excluded.al').run(ref, JSON.stringify(d), al)
 }
 /**
  * Los catálogos cambian: cada título se vuelve a mirar una vez al mes, de a pocos por hora y despacio.
  * Si JustWatch rechaza la consulta, se deja de preguntar por dos días y se conserva lo que ya se sabía.
  */
 const dondeEnPausa = () => Date.now() < (+ajuste('dondePausa') || 0)
+const dondeFallo = (e) => { console.error('dónde ver', e.message); if ([401, 403, 429].includes(e.status)) ponerAjuste('dondePausa', Date.now() + 2 * DIA) }
 async function mirarDonde(f) {
   if (dondeEnPausa()) return
-  await traerDonde(f).catch((e) => { console.error('dónde ver', f.titulo, e.message); if ([401, 403, 429].includes(e.status)) ponerAjuste('dondePausa', Date.now() + 2 * DIA) })
+  await F.dondeVer(f).then((d) => guardarDonde(f.ref, d ?? { donde: null }), dondeFallo)
 }
-async function revisarDonde() {
-  const cola = sql('SELECT ref FROM items WHERE ref IS NOT NULL').all().map((r) => fichas.get(r.ref)).filter((f) => f?.titulo && !(donde.get(f.ref)?.al > Date.now() - 30 * DIA))
-  for (const f of cola.slice(0, 15)) {
+let mirando = null
+const sinSuerte = new Set()   // recomendaciones que no aparecen por su nombre: se buscan a fondo solo si las abres
+const revisarDonde = () => (mirando ??= (async () => {
+  const pausa = () => new Promise((r) => setTimeout(r, 5000)), viejo = (d) => !(d?.al > Date.now() - 30 * DIA)
+  const mias = sql('SELECT ref FROM items WHERE ref IS NOT NULL').all().map((r) => fichas.get(r.ref)).filter((f) => f?.titulo)
+  // Lo guardado antes de la 1.7 no traía el nombre en español ni las imágenes. Primero el cine, que es donde se ve el nombre.
+  const faltan = mias.filter((f) => { const d = donde.get(f.ref); return viejo(d) || (d.donde && d.titulo === undefined) }).sort((a, b) => (a.tipo === 'anime') - (b.tipo === 'anime'))
+  const nuevas = recos ? ['pelicula', 'serie', 'anime'].flatMap((t) => recos.lista.filter((f) => f.tipo === t).slice(0, 40)).map((f) => catalogo().find((x) => x.ref === f.ref)).filter((f) => f && !donde.has(f.ref) && !sinSuerte.has(f.ref)) : []
+  const cola = [...faltan, ...nuevas].slice(0, 320), aFondo = []
+  for (let k = 0; k < cola.length; k += 8) {
     if (dondeEnPausa()) return
-    await mirarDonde(f)
-    await new Promise((r) => setTimeout(r, 5000))
+    const lote = cola.slice(k, k + 8), l = await F.dondeVerVarios(lote).catch((e) => { dondeFallo(e); return null })
+    if (!l) return
+    lote.forEach((f, n) => {
+      const d = donde.get(f.ref)
+      if (l[n]) guardarDonde(f.ref, l[n])
+      else if (!faltan.includes(f)) sinSuerte.add(f.ref)
+      else if (viejo(d)) aFondo.push(f)
+      else guardarDonde(f.ref, { donde: d.donde, sinopsis: d.sinopsis, titulo: null }, d.al)
+    })
+    recosAl = 0
+    await pausa()
   }
-}
+  for (const f of aFondo.slice(0, 15)) { if (dondeEnPausa()) break; await mirarDonde(f); await pausa() }
+  const sinNombre = mias.filter((f) => f.tipo !== 'anime' && donde.has(f.ref) && !donde.get(f.ref).titulo && !donde.get(f.ref).wd).slice(0, 200)
+  if (!sinNombre.length) return
+  const nombres = await F.nombresWikidata(sinNombre.map((f) => f.ref))
+  for (const { ref } of sinNombre) { const { al, ...d } = donde.get(ref); guardarDonde(ref, { ...d, titulo: nombres.get(ref) ?? null, wd: true }, al) }
+})().finally(() => { mirando = null }))
 
 // ---------- Qué se anunció y dónde ----------
 /** Con qué se reconoce la noticia de una entrega que aún no sale. */
@@ -205,6 +226,8 @@ function marcarHasta(it, ref) {
   for (const v of r.vistas) sql('INSERT OR IGNORE INTO vistas VALUES (?,?)').run(uid, v)
   sql('UPDATE items SET ep = ?, en = ?, estado = ? WHERE uid = ?').run(r.ep, r.en, r.estado, uid)
 }
+// Lo recién anotado que resultó ser algo que ya tenías: la pantalla puede seguir usando el uid nuevo.
+const fusiones = new Map()
 async function asignar(uid, ref, tipo) {
   const f = await traerFicha(ref, tipo)
   const it = sql('SELECT * FROM items WHERE uid = ?').get(uid)
@@ -220,13 +243,14 @@ async function asignar(uid, ref, tipo) {
       if (it.estrellas) sql('UPDATE items SET estrellas = ?, opinion = COALESCE(?, opinion) WHERE uid = ?').run(it.estrellas, it.opinion, otro.uid)
       sql('DELETE FROM items WHERE uid = ?').run(uid)
     })
+    fusiones.set(uid, otro.uid)
     return { ...otro, yaEstaba: true }
   }
   enTransaccion(() => {
     sql('UPDATE items SET ref = ?, tipo = ?, candidatos = NULL, buscado = ? WHERE uid = ?').run(f.ref, f.tipo, Date.now(), uid)
     if (it.estado === 'visto') marcarHasta({ uid }, f.ref)
   })
-  await mirarDonde(f)
+  if (!donde.has(f.ref)) mirarDonde(f)   // sin esperar: la pantalla pregunta por las temporadas, no por las plataformas
   return sql('SELECT * FROM items WHERE uid = ?').get(uid)
 }
 let identificando = null
@@ -284,7 +308,8 @@ const OPS = {
     if (!it) return
     const ps = it.ref ? partesDe(it.ref) : [], vs = sql('SELECT parte FROM vistas WHERE uid = ?').all(uid).map((v) => v.parte)
     // Las versiones anteriores de la app no dicen de qué temporada es el capítulo: es de la que mostraban.
-    const en = ps.some((p) => p.id === parte) ? parte : enQueVas(it, ps, vs).sigue
+    // Si todavía no se conocen sus temporadas, se recuerda la que dijo.
+    const en = ps.some((p) => p.id === parte) || (!ps.length && typeof parte === 'string' && parte.length < 20) ? parte : enQueVas(it, ps, vs).sigue
     sql('UPDATE items SET ep = ?, en = ?, estado = ? WHERE uid = ?').run(n, en, parte && !n ? 'viendo' : segunEp(ps, vs, n, en), uid)
   },
   calificar({ uid, estrellas, opinion }) {
@@ -305,6 +330,7 @@ async function aplicar(cambios) {
   const errores = []
   for (const c of cambios) {
     if (typeof c?.op !== 'string' || typeof c.id !== 'string' || sql('SELECT 1 FROM hechas WHERE op = ?').get(c.id)) continue
+    if (fusiones.has(c.uid)) c.uid = fusiones.get(c.uid)
     try {
       if (c.op === 'identificar') await asignar(c.uid, c.ref, c.tipo)
       else if (Object.hasOwn(OPS, c.op)) enTransaccion(() => { OPS[c.op](c); if (c.uid) sql('UPDATE items SET cambiado = ? WHERE uid = ?').run(Date.now(), c.uid) })
@@ -320,9 +346,17 @@ async function aplicar(cambios) {
 const breve = (f) => f && ({
   ref: f.ref, tipo: f.tipo, titulo: f.titulo, original: f.original, nombres: f.nombres, anio: f.anio, portada: f.portada, fondo: f.fondo, sinopsis: f.sinopsis,
   generos: f.generos, temas: f.temas, equipo: f.equipo, nota: f.nota, eps: f.eps, min: f.min, formato: f.formato, adulto: f.adulto, trailer: f.trailer, capturas: f.capturas, enlaces: f.enlaces,
-  ...enEspanol(donde.get(f.ref)),
+  ...enEspanol(f, donde.get(f.ref)),
 })
-const enEspanol = (d) => d && { donde: d.donde, ...(d.sinopsis && { sinopsis: d.sinopsis, es: true }) }
+/** En cine el nombre pasa a ser el español; en anime se añade, porque se los conoce por el inglés o el japonés. */
+function enEspanol(f, d) {
+  if (!d) return
+  const suyas = (f.capturas ?? []).filter((c) => !c.includes('i.ytimg')), capturas = [...suyas, ...(d.imagenes ?? [])]
+  return {
+    donde: d.donde, ...(d.sinopsis && { sinopsis: d.sinopsis, es: true }), ...(capturas.length && { capturas }),
+    ...(d.titulo && { nombres: [...new Set([...f.nombres, d.titulo])], ...(f.tipo === 'anime' ? { espanol: d.titulo } : { titulo: d.titulo, original: f.titulo }) }),
+  }
+}
 function estadoCompleto() {
   const vistas = Map.groupBy(sql('SELECT * FROM vistas').all(), (v) => v.uid)
   const items = sql('SELECT * FROM items ORDER BY creado DESC').all().map((it) => {
@@ -371,6 +405,7 @@ function paraTi(q) {
     const top = (m) => [...p[m]].filter(([r, x]) => x > 0 && !r.startsWith('d:')).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([r]) => r.slice(2))
     recos = { lista: puntuarNuevos(catalogo()), gustos: { anime: top('anime'), cine: top('cine') } }
     recosAl = Date.now()
+    revisarDonde().catch((e) => console.error('dónde ver', e.message))
   }
   const pasan = recos.lista.filter((f) => cumple(f, q)), de = (t, n) => pasan.filter((f) => f.tipo === t).slice(0, n)
   return { anime: de('anime', 40), pelicula: de('pelicula', 40), serie: de('serie', 24), gustos: recos.gustos, facetas: facetas(recos.lista) }
@@ -470,7 +505,7 @@ export const servidor = http.createServer(async (req, res) => {
       const errores = await aplicar(cambios)
       // Con pocas notas nuevas da tiempo a responder ya identificadas; si tarda, la pantalla vuelve a preguntar.
       await Promise.race([identificarPendientes(), new Promise((r) => setTimeout(r, 8000))])
-      return responder(req, res, 200, { errores, ...estadoCompleto() })
+      return responder(req, res, 200, { errores, fusiones: Object.fromEntries(fusiones), ...estadoCompleto() })
     }
     if (req.method === 'POST' && url.pathname === '/api/revisar') { await cuerpoDe(req); revisar({ fuerza: true }); return responder(req, res, 202, { ok: true }) }
     if (req.method !== 'GET') return responder(req, res, 405, { error: 'Método no permitido' })
@@ -488,7 +523,7 @@ export const servidor = http.createServer(async (req, res) => {
       const f = fichas.get(url.searchParams.get('ref')) ?? catalogo().find((x) => x.ref === url.searchParams.get('ref')) ?? [...estudios.values()].flatMap((e) => e.obras).find((x) => x.ref === url.searchParams.get('ref'))
       if (!f) return responder(req, res, 404, { error: 'No conozco ese título' })
       if (!donde.has(f.ref)) await mirarDonde(f)
-      return responder(req, res, 200, enEspanol(donde.get(f.ref)) ?? { sinDonde: true })
+      return responder(req, res, 200, enEspanol(f, donde.get(f.ref)) ?? { sinDonde: true })
     }
     if (url.pathname === '/api/buscar') {
       const t = texto(url.searchParams.get('q')), tipo = url.searchParams.get('tipo')

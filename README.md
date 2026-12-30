@@ -64,6 +64,6 @@ Para las pruebas: `npm test`.
 | Ruta | Qué es |
 |---|---|
 | `server.js` | API, base SQLite (`node:sqlite`), identificación de títulos, revisión diaria y recomendaciones |
-| `lib/fuentes.js` | Acceso a AniList, Kitsu, IMDb, Cinemeta y JustWatch |
+| `lib/fuentes.js` | Acceso a AniList, Kitsu, IMDb, Cinemeta, JustWatch y Wikidata |
 | `public/` | La web. `nucleo.js` es la lógica pura que comparten el servidor y la pantalla |
 | `android/` | La app: empaqueta `public/` y le añade red nativa, envío en segundo plano y actualizador |

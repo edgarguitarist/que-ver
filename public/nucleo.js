@@ -140,18 +140,30 @@ export function reabrir(partes, vistas, ep, en = null) {
   return { vistas: vistas.filter((v) => v !== String(p?.id)), ep: p?.estado === 'en_emision' ? Math.max(0, (p.emitidos ?? 0) - 1) : 0, en: p?.id ?? null }
 }
 
-const temporada = (p) => !['MOVIE', 'SPECIAL', 'OVA'].includes(p.formato)
+export const temporada = (p) => !['MOVIE', 'SPECIAL', 'OVA'].includes(p.formato)
+/** «Attack on Titan Final Season» continúa «Attack on Titan»; «Naruto: Shippuden» o «Dragon Ball Z» son otra serie, aunque vayan después. */
+function continua(de, p) {
+  const base = normal(de.titulo ?? '').replace(/[^a-z0-9]+$/, ''), t = normal(p.titulo ?? '')
+  return !!base && t.startsWith(base) && /^[^a-z0-9]*($|[ :-]+((the )?(final|last) )?(season|part|cour|chapters?|s?\d+(st|nd|rd|th)?\b|[ivx]+\b))/.test(t.slice(base.length))
+}
+/** Al decir hasta qué temporada se vio: qué temporadas hay que marcar o desmarcar. Las películas no se tocan. */
+export function marcasHasta(partes, vistas, hasta) {
+  const ts = partes.filter((p) => p.estado === 'emitida' && temporada(p)), n = ts.findIndex((p) => p.id === hasta)
+  return n < 0 ? [] : ts.map((p, k) => ({ parte: p.id, vista: k <= n })).filter((m) => m.vista !== vistas.includes(m.parte))
+}
 /** «Me quedé en esta»: las temporadas de antes que hay que dar por vistas. Las películas no, que no se sabe. */
 export const anteriores = (partes, vistas, parte) => partes.slice(0, Math.max(0, partes.findIndex((p) => p.id === parte)))
   .filter((p) => p.estado === 'emitida' && temporada(p) && !vistas.includes(p.id)).map((p) => p.id)
 
 /**
  * «Ya lo vi» al elegir un título: cuenta ese y sus temporadas anteriores, no la saga entera (quien vio Naruto Shippuden
- * no vio Boruto) ni las películas de en medio, que no se sabe si se vieron.
+ * no vio Boruto) ni las películas de en medio, que no se sabe si se vieron. Sí las temporadas que son la misma serie con
+ * un número más: quien dice que vio Attack on Titan no habla solo de la primera.
  * Una serie de cine no se elige por temporada: ahí cuenta entera.
  */
 export function vistoHasta(partes, ref, vistas = [], item = {}) {
   const n = partes.findIndex((p) => p.id === ref), hasta = n < 0 ? partes : partes.slice(0, n + 1).filter((p) => p.id === ref || (temporada(p) && temporada(partes[n])))
+    .concat(temporada(partes[n]) ? partes.slice(n + 1).filter((p) => p.estado === 'emitida' && !['MOVIE', 'OVA'].includes(p.formato) && continua(partes[n], p)) : [])
   const va = enQueVas(item, partes, vistas)
   const vs = [...new Set([...vistas, ...hasta.filter((p) => p.estado === 'emitida').map((p) => p.id)])]
   const aire = hasta.find((p) => p.estado === 'en_emision' && p.emitidos)
