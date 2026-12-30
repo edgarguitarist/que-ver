@@ -232,7 +232,7 @@ const duda = (i) => `<div class="duda"><p>Anotaste <b>«${esc(i.nota)}»</b>${i.
 function nombresDe(x) {
   const m = new Map()
   for (const [k, n] of x.tipo === 'anime' ? [['Español', x.espanol], ['Inglés', x.titulo !== x.original && x.titulo], ['Japonés', x.original]] : [['Español', x.titulo], ['Original', x.original]]) if (n) { const c = normal(n); m.set(c, [[...(m.get(c)?.[0] ?? []), k], m.get(c)?.[1] ?? n]) }
-  return m.size < 2 ? '' : `<p class="nombres">${[...m.values()].filter(([, n]) => n !== x.titulo || x.tipo === 'anime').map(([k, n]) => `<span><small>${k.join(' y ').replace(/ y ([A-Z])/g, (_, c) => ` y ${c.toLowerCase()}`)}</small> ${esc(n)}</span>`).join('')}</p>`
+  return m.size < 2 ? '' : `<p class="nombres">${[...m.values()].filter(([, n]) => n !== x.titulo || x.tipo === 'anime').map(([k, n]) => `<span><small>${k.map((n, j) => (j ? n.toLowerCase() : n)).join(', ').replace(/, (?=[^,]*$)/, k[k.length - 1] === 'Inglés' ? ' e ' : ' y ')}</small> ${esc(n)}</span>`).join('')}</p>`
 }
 const cartel = (x, dentro) => `${CERRAR}<div class="cartel">${imagen(enGrande(apaisada(x)), x.portada)}<button class="ampliar" data-a="foto" data-x="0" aria-label="Ver la imagen en grande"></button><div class="dentro"><h1>${esc(x.titulo)}</h1>${dentro}</div></div>`
 /** Qué se anunció y dónde: el tráiler si hay, las cuentas oficiales y las noticias. Una tarjeta por cada entrega que falta. */

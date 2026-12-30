@@ -7,7 +7,7 @@ import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import * as F from './lib/fuentes.js'
 import { buscarNoticias, elegirNoticias, nombresBase, temporadaDe } from './lib/noticias.js'
-import { cumple, elegir, enQueVas, filtroLimpio, leerNota, marcarParte, normal, perfil, pesoGusto, puntuar, reabrir, segunEp, vistoHasta } from './public/nucleo.js'
+import { cumple, elegir, enQueVas, filtroLimpio, leerNota, marcarParte, nombreEspanol, normal, perfil, pesoGusto, puntuar, reabrir, segunEp, vistoHasta } from './public/nucleo.js'
 
 const AQUI = import.meta.dirname
 const PUERTO = Number(process.env.PUERTO ?? 4330)
@@ -116,7 +116,7 @@ const revisarDonde = () => (mirando ??= (async () => {
   const pausa = () => new Promise((r) => setTimeout(r, 5000)), viejo = (d) => !(d?.al > Date.now() - 30 * DIA)
   const mias = sql('SELECT ref FROM items WHERE ref IS NOT NULL').all().map((r) => fichas.get(r.ref)).filter((f) => f?.titulo)
   // Lo guardado antes de la 1.7 no traía el nombre en español ni las imágenes. Primero el cine, que es donde se ve el nombre.
-  const faltan = mias.filter((f) => { const d = donde.get(f.ref); return viejo(d) || (d.donde && d.titulo === undefined) }).sort((a, b) => (a.tipo === 'anime') - (b.tipo === 'anime'))
+  const faltan = mias.filter((f) => { const d = donde.get(f.ref); return viejo(d) || (d.donde && (d.titulo === undefined || (f.tipo === 'anime' && d.esp === undefined))) }).sort((a, b) => (a.tipo === 'anime') - (b.tipo === 'anime'))
   const nuevas = recos ? ['pelicula', 'serie', 'anime'].flatMap((t) => recos.lista.filter((f) => f.tipo === t).slice(0, 40)).map((f) => catalogo().find((x) => x.ref === f.ref)).filter((f) => f && !donde.has(f.ref) && !sinSuerte.has(f.ref)) : []
   const cola = [...faltan, ...nuevas].slice(0, 320), aFondo = []
   for (let k = 0; k < cola.length; k += 8) {
@@ -128,7 +128,7 @@ const revisarDonde = () => (mirando ??= (async () => {
       if (l[n]) guardarDonde(f.ref, l[n])
       else if (!faltan.includes(f)) sinSuerte.add(f.ref)
       else if (viejo(d)) aFondo.push(f)
-      else guardarDonde(f.ref, { donde: d.donde, sinopsis: d.sinopsis, titulo: null }, d.al)
+      else guardarDonde(f.ref, { donde: d.donde, sinopsis: d.sinopsis, imagenes: d.imagenes, titulo: d.titulo ?? null, esp: null }, d.al)
     })
     recosAl = 0
     await pausa()
@@ -351,10 +351,11 @@ const breve = (f) => f && ({
 /** En cine el nombre pasa a ser el español; en anime se añade, porque se los conoce por el inglés o el japonés. */
 function enEspanol(f, d) {
   if (!d) return
+  const espanol = f.tipo === 'anime' ? nombreEspanol(f, d.titulo, d.esp) : null
   const suyas = (f.capturas ?? []).filter((c) => !c.includes('i.ytimg')), capturas = [...suyas, ...(d.imagenes ?? [])]
   return {
     donde: d.donde, ...(d.sinopsis && { sinopsis: d.sinopsis, es: true }), ...(capturas.length && { capturas }),
-    ...(d.titulo && { nombres: [...new Set([...f.nombres, d.titulo])], ...(f.tipo === 'anime' ? { espanol: d.titulo } : { titulo: d.titulo, original: f.titulo }) }),
+    ...(d.titulo && { nombres: [...new Set([...f.nombres, d.titulo, espanol].filter(Boolean))], ...(f.tipo === 'anime' ? { espanol } : { titulo: d.titulo, original: f.titulo }) }),
   }
 }
 function estadoCompleto() {

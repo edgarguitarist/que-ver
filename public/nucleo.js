@@ -77,6 +77,16 @@ export function etiquetaEstreno({ d, m, a, estacion } = {}) {
   return { texto: 'Sin fecha', precision: 'nada', estacion: null, orden: 99999999 }
 }
 
+/**
+ * Nombre en español de un anime. `latino` manda; muchos se estrenan aquí en inglés y entonces vale el de España.
+ * No cuenta el japonés escrito de otra manera ni el catalán, que JustWatch mezcla con el de España.
+ */
+export function nombreEspanol({ titulo, original }, latino, espana) {
+  // shortcut: el catalán se reconoce por unas pocas palabras; si se cuela otro, añadirla aquí.
+  const vale = (n) => n && normal(n) !== normal(titulo) && parecido(n, original ?? '') < 0.8 && !/\b(nit|els|amb|dels|vegada|havia una)\b/i.test(n)
+  return [latino, espana].find(vale) ?? null
+}
+
 // ---------- En qué vas ----------
 /**
  * partes: temporadas y películas de la saga, en orden:
