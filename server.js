@@ -87,7 +87,7 @@ function partesDe(ref) {
     .sort((a, b) => a.estreno.orden - b.estreno.orden)
   return nombrar(lista.map((x) => ({
     // Entre una revisión y otra, la hora del próximo capítulo ya dice si salió.
-    id: x.ref, titulo: x.titulo, eps: x.eps, emitidos: x.proximo && x.proximo.en <= Date.now() ? x.proximo.n : x.emitidos ?? x.eps, min: x.min, estado: x.estado, estreno: x.estreno, proximo: x.proximo, formato: x.formato, portada: x.portada,
+    id: x.ref, titulo: x.titulo, ...(x.ref !== ref && { nombres: x.nombres }), eps: x.eps, emitidos: x.proximo && x.proximo.en <= Date.now() ? x.proximo.n : x.emitidos ?? x.eps, min: x.min, estado: x.estado, estreno: x.estreno, proximo: x.proximo, formato: x.formato, portada: x.portada,
     ...(x.estado === 'por_estrenar' && { anuncio: { trailer: x.trailer, oficial: x.oficial ?? [], noticias: noticias.get(x.ref) ?? null } }),
   })))
 }

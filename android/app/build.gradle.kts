@@ -11,8 +11,8 @@ android {
         applicationId = "com.edgarguitarist.quever"
         minSdk = 28
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.7.2"
+        versionCode = 13
+        versionName = "1.7.3"
     }
 
     // La interfaz es la misma de la web: se empaqueta tal cual, sin copia que mantener.

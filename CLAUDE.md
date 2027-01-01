@@ -18,6 +18,8 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
   arriba como si fuera nuevo). El recuento de sus filtros cuenta lo mismo.
 - **«Temporada N» solo si es la misma serie con un número más** (`nombrar`): Shippuden y Boruto van por su nombre, y la ficha
   habla de «partes». La saga sigue en un solo título. Para contar temporadas, `temporada(p)`, nunca el texto del nombre.
+- **Buscar en Mi lista mira también dentro de cada ficha** (`coincide`): «Boruto» sale con su portada y «Dentro de Naruto». El foco
+  de Anotar se pone en `pintar`, dentro del mismo toque; en `hashchange` llegaba tarde y el teléfono no sacaba el teclado.
 - En Anotar solo se guarda al tocar un título o el botón de abajo. Todo botón dentro de un formulario lleva `type="button"`.
   **No se cierra al guardar**: Edgar anota varios seguidos. Volver a tocar un título lo cambia al estado elegido, y las
   etiquetas de los resultados dicen lo mismo que los botones (`COMO`).

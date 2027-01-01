@@ -1,4 +1,4 @@
-import { anteriores, cumple, enQueVas, filtroLimpio, marcarParte, marcasHasta, normal, reabrir, segunEp, temporada, vistoHasta } from './nucleo.js'
+import { anteriores, coincide, cumple, enQueVas, filtroLimpio, marcarParte, marcasHasta, normal, reabrir, segunEp, temporada, vistoHasta } from './nucleo.js'
 
 // ---------- Conexión: fetch en la web; en la app de Android, el puente nativo (sin límites de red local) ----------
 const nativo = window.Nativo
@@ -152,7 +152,9 @@ function abajo(i) {
   if (i.estado === 'espera' && s?.proximo) return `<span class="abajo">Cap. ${s.proximo.n}, ${fecha(s.proximo.en)}</span>`
   return i.estado === 'viendo' && i.ep ? `<span class="abajo">Vas por el ${i.ep}</span>` : ''
 }
-const card = (i) => `<a class="card" href="${enlace(i)}"><span class="port"><span class="sin">${esc(titulo(i))}</span>${imagen(i.ficha?.portada)}${i.estrellas ? `<span class="punt mia" aria-label="Le pusiste ${i.estrellas} de 5">Tú ${ICONO.estrella}${i.estrellas}</span>` : ''}${i.ficha?.nota ? `<span class="punt" aria-label="Nota del público ${decimal(i.ficha.nota)} de 5">${ICONO.estrella}${decimal(i.ficha.nota)}</span>` : ''}${abajo(i)}</span><b>${esc(titulo(i))}</b><small>${esc(medida(i))}</small></a>`
+const card = (i, pie = medida(i)) => `<a class="card" href="${enlace(i)}"><span class="port"><span class="sin">${esc(titulo(i))}</span>${imagen(i.ficha?.portada)}${i.estrellas ? `<span class="punt mia" aria-label="Le pusiste ${i.estrellas} de 5">Tú ${ICONO.estrella}${i.estrellas}</span>` : ''}${i.ficha?.nota ? `<span class="punt" aria-label="Nota del público ${decimal(i.ficha.nota)} de 5">${ICONO.estrella}${decimal(i.ficha.nota)}</span>` : ''}${abajo(i)}</span><b>${esc(titulo(i))}</b><small>${esc(pie)}</small></a>`
+/** Lo buscado está dentro de otra ficha: sale con su nombre y su portada, y dice dónde está. Las notas son de la ficha entera, no suyas. */
+const cardParte = (i, p) => card({ ...i, estrellas: null, ...(p.id !== i.sigue && { ep: 0, nueva: false, estado: '' }), ficha: { ...i.ficha, titulo: p.titulo, portada: p.portada, nota: null } }, `Dentro de ${titulo(i)}`)
 const tira = (i, pie, chapa = '', foto = null) => `<a class="tira" href="${enlace(i)}"><span class="ancha"><span class="sin">${esc(titulo(i))}</span>${imagen(foto ?? apaisada(i.ficha), i.ficha?.portada)}${chapa}</span><b>${esc(titulo(i))}</b><small>${esc(pie)}</small></a>`
 // type="button": dentro del formulario de Anotar, sin él, tocar una opción guardaba el título.
 const chip = (a, v, txt, on, n) => `<button type="button" class="chip" data-a="${a}" data-x="${esc(v)}" aria-pressed="${on}">${esc(txt)}${n != null ? `<small>${n}</small>` : ''}</button>`
@@ -203,7 +205,7 @@ const VISTAS = {
     const t = normal(f.q)
     const act = activos(f.lista), base = act.length ? datos.items.filter((i) => cumple(comoFiltro(i), f.lista, datos.mias)) : datos.items
     // Se busca por cualquiera de sus nombres (japonés, inglés, sinónimos) y por lo que anotaste.
-    const hallados = t ? base.filter((i) => [i.nota, ...(i.ficha?.nombres ?? [])].some((n) => normal(n).includes(t))) : null
+    const dentro = new Map(t ? base.map((i) => [i, coincide(i, t)]) : []), hallados = t ? base.filter((i) => dentro.get(i)) : null
     const lista = (hallados ?? base.filter((i) => i.estado === f.estado)).sort({
       afin: porAfin, nuevo: (a, b) => b.creado - a.creado, corto: (a, b) => (a.minutos || 1e9) - (b.minutos || 1e9),
       nota: (a, b) => (b.ficha?.nota ?? 0) - (a.ficha?.nota ?? 0), mia: (a, b) => (b.estrellas ?? 0) - (a.estrellas ?? 0), az: (a, b) => titulo(a).localeCompare(titulo(b), 'es'),
@@ -215,7 +217,7 @@ const VISTAS = {
       <div class="desliza" style="margin-top:9px">${Object.entries(ESTADOS).map(([v, x]) => chip('estado-l', v, x, !t && f.estado === v, base.filter((i) => i.estado === v).length)).join('')}</div>
       <div class="desliza" style="margin-top:9px">${botonFiltros('lista')}${sel('orden', 'Orden', [['afin', 'Más para ti'], ['corto', 'Más cortos'], ['nota', 'Mejor nota'], ['mia', 'Tus estrellas'], ['nuevo', 'Recién anotados'], ['az', 'A–Z']])}${quitables(act.filter(([k]) => k !== 'tipo'))}</div>
       ${t ? `<p class="suave" style="margin-top:14px">${cuantas(lista.length, 'título', 'títulos')} en toda tu lista</p>` : ''}
-      <div class="rejilla" style="margin-top:16px">${lista.slice(0, limite).map(card).join('')}</div>
+      <div class="rejilla" style="margin-top:16px">${lista.slice(0, limite).map((i) => (dentro.get(i)?.id ? cardParte(i, dentro.get(i)) : card(i))).join('')}</div>
       ${lista.length > limite ? `<div class="botones"><button class="boton lleno" data-a="mas-lista">Ver ${lista.length - limite} más</button></div>` : ''}
       ${lista.length ? '' : `<p class="vacio">Nada por aquí${t || act.length ? ' con esos filtros' : ' todavía'}.${t ? ' Si no lo tienes, toca «Anotar».' : base.length ? ' Pero sí tienes en:' : ''}</p>${t ? '' : `<div class="chips" style="margin-top:-10px">${Object.entries(ESTADOS).map(([v, x]) => [v, x, base.filter((i) => i.estado === v).length]).filter(([, , n]) => n).map(([v, x, n]) => chip('estado-l', v, x, false, n)).join('')}</div>`}`}</section>`
   },
@@ -405,7 +407,7 @@ function verEstudio(n) {
   }
   const mios = datos.items.filter((i) => i.ficha?.equipo?.includes(n)).sort((a, b) => (b.estrellas ?? 0) - (a.estrellas ?? 0) || porAfin(a, b)), nuevos = (estudio.lista ?? []).filter((r) => !r.fuera)
   return `<div class="ficha">${CERRAR}<section><h1 style="margin-right:56px">${esc(n)}</h1></section>
-    ${mios.length ? `<section><h2>En tu lista</h2><div class="rejilla">${mios.map(card).join('')}</div></section>` : ''}
+    ${mios.length ? `<section><h2>En tu lista</h2><div class="rejilla">${mios.map((i) => card(i)).join('')}</div></section>` : ''}
     <section style="padding-bottom:30px"><h2>${mios.length ? 'Qué más ha hecho' : 'Lo que ha hecho'}</h2>${!estudio.lista ? '<p class="suave">Buscando…</p>' : nuevos.length ? `<div class="recos">${nuevos.map(filaReco).join('')}</div>` : `<p class="suave">${estudio.error ? 'Hace falta conexión con tu PC para buscarlo.' : 'No encontré nada más que no tengas ya.'}</p>`}</section></div>`
 }
 
@@ -546,13 +548,15 @@ function pintar() {
   const h = VISTAS[v]()
   if (h !== previa) { app.innerHTML = previa = h; if (foco && app.querySelector(`#${CSS.escape(foco)}`)) { const e = document.getElementById(foco); e.focus(); if (cursor != null && e.setSelectionRange) e.setSelectionRange(cursor, cursor) } }
   // Calificar, decir en qué vas y ver una imagen se abren encima: lo de abajo sigue ahí, como estaba.
-  const capa = CAPA.test(x)
+  const capa = CAPA.test(x), antes = debajo
   if (!capa) debajo = x
   const arriba = capa ? contenido(x) : '', base = contenido(debajo)
   poner(hoja, base, debajo, debajo === 'filtros'); poner(encimera, arriba, capa ? x : null, true)
   document.documentElement.classList.toggle('quieta', !!(base || arriba))
   if (x && !(capa ? arriba : base) && cargado) history.replaceState(null, '', `#${v}`)
   if (debajo === '+') pintarResultados()
+  // Aquí y no en `hashchange`: el toque en «Anotar» ya la pintó, y sin un toque de por medio el teléfono no saca el teclado.
+  if (debajo === '+' && antes !== '+') document.getElementById('nota')?.focus()
   subirAviso()
   const pend = cola.length
   document.getElementById('pie').innerHTML = `<span>${enLinea === false ? 'Sin conexión con tu PC' : enLinea ? 'Al día con tu PC' : 'Conectando'}${pend ? `, ${cuantas(pend, 'cambio por mandar', 'cambios por mandar')}` : ''}.</span>${datos.revisado ? `<span>Estrenos revisados ${esc(new Date(datos.revisado).toLocaleString('es', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}.</span>` : ''}
@@ -735,7 +739,7 @@ encimera.addEventListener('touchstart', (e) => { desde = e.touches.length === 1 
 encimera.addEventListener('touchend', (e) => { const d = desde == null ? 0 : e.changedTouches[0].clientX - desde; if (vista().x?.startsWith('foto:') && Math.abs(d) > 50) pasar(d < 0 ? 1 : -1) })
 hoja.addEventListener('click', (e) => { if (e.target === hoja || e.target.classList.contains('velo')) cerrar() })
 let vistaPrevia = vista().v
-addEventListener('hashchange', () => { const { v, x } = vista(), antes = debajo; pintar(); if (v !== vistaPrevia) { scrollTo(0, 0); vistaPrevia = v } if (x === '+' && antes !== '+') document.getElementById('nota')?.focus() })
+addEventListener('hashchange', () => { const { v } = vista(); pintar(); if (v !== vistaPrevia) { scrollTo(0, 0); vistaPrevia = v } })
 addEventListener('online', sincronizar)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar() })
 setInterval(() => { if (!document.hidden && (cola.length || enLinea === false)) sincronizar() }, 30000)

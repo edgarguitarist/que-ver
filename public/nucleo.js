@@ -173,6 +173,16 @@ export function nombrar(partes) {
     return n ? { ...p, n, nombre: propias.has(p) ? p.titulo : `Temporada ${n}` } : { ...p, nombre: { MOVIE: 'Película', SPECIAL: 'Especial', OVA: 'OVA' }[p.formato] }
   })
 }
+/**
+ * Si lo escrito es un nombre de este título: `true`. Si solo lo es de algo que lleva dentro (Boruto, en la ficha de
+ * Naruto), esa parte. Si no, `null`. `t` llega ya pasado por `normal`.
+ */
+export function coincide(i, t) {
+  const alguno = (l) => l.some((n) => n && normal(n).includes(t))
+  if (alguno([i.nota, ...(i.ficha?.nombres ?? [])])) return true
+  const ps = i.partes.filter((p) => p.titulo && alguno([p.titulo, ...(p.nombres ?? [])]))
+  return ps.find(temporada) ?? ps[0] ?? null
+}
 /** Al decir hasta qué temporada se vio: qué temporadas hay que marcar o desmarcar. Las películas no se tocan. */
 export function marcasHasta(partes, vistas, hasta) {
   const ts = partes.filter((p) => p.estado === 'emitida' && temporada(p)), n = ts.findIndex((p) => p.id === hasta)
