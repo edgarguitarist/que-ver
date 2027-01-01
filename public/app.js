@@ -1,4 +1,4 @@
-import { anteriores, coincide, cumple, enQueVas, filtroLimpio, marcarParte, marcasHasta, motivosDe, normal, reabrir, segunEp, temporada, vistoHasta } from './nucleo.js'
+import { acomodar, anteriores, coincide, cumple, enQueVas, filtroLimpio, marcarParte, marcasHasta, motivosDe, normal, reabrir, segunEp, temporada, vistoHasta } from './nucleo.js'
 
 // ---------- Conexión: fetch en la web; en la app de Android, el puente nativo (sin límites de red local) ----------
 const nativo = window.Nativo
@@ -19,7 +19,7 @@ const leer = (k, x) => { try { return JSON.parse(localStorage.getItem(k)) ?? x }
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) { console.warn('sin espacio local', e) } }
 let datos = leer('datos', { items: [], revisado: null })
 let cola = leer('cola', [])
-let recos = leer('recos', null)
+let recos = leer('recos', null), recosDeAntes = true   // las guardadas de la última vez: valen hasta hablar con la PC
 let enLinea = null, mandando = false, cargado = datos.items.length > 0
 const id = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`   // en http de red local no hay randomUUID
 
@@ -73,7 +73,7 @@ async function sincronizar() {
     for (const [de, a] of Object.entries(r.fusiones ?? {})) seguirEn(de, a)
     cola.filter((c) => !mandadas.has(c.id)).forEach(aplicarLocal)
     // Estando en «Para ti» se deja lo que hay hasta tener lo nuevo: vaciarla te devolvía al principio en cada toque.
-    if (van.length) { if (vista().v === 'parati') cargarRecos(); else recos = null }
+    if (van.length || recosDeAntes) { if (recosDeAntes && recos) recos.filtro = null; recosDeAntes = false; if (vista().v === 'parati') cargarRecos(); else recos = null }
     enLinea = true; cargado = true
     guardarCola(); guardar('datos', datos)
   } catch (e) { enLinea = false; if (!cargado) console.warn(e) } finally { mandando = false }
@@ -89,7 +89,13 @@ function seguirEn(de, a) {
   if (location.hash.includes(de)) history.replaceState(null, '', location.hash.replace(de, a))
 }
 async function cargarRecos() {
-  try { recos = await pedir(`/api/parati?f=${encodeURIComponent(JSON.stringify(f.parati))}`); guardar('recos', recos) } catch { if (!recos) recos = { error: true } }
+  const pedido = JSON.stringify(f.parati)
+  try {
+    const r = await pedir(`/api/parati?f=${encodeURIComponent(pedido)}`)
+    // Con el mismo filtro, lo nuevo entra donde estaba lo que se fue: así se ve ahí mismo, y no al final de la lista.
+    if (recos?.filtro === pedido) for (const t of Object.keys(TIPOS)) r[t] = acomodar(recos[t] ?? [], r[t], Date.now())
+    recos = { ...r, filtro: pedido }; guardar('recos', recos)
+  } catch { if (!recos) recos = { error: true } }
   pintar()
 }
 
@@ -224,7 +230,7 @@ const VISTAS = {
   parati() {
     if (!recos) { cargarRecos(); return '<section><h1>Para ti</h1><p class="vacio">Buscando lo que te puede gustar…</p></section>' }
     if (recos.error) return '<section><h1>Para ti</h1><p class="vacio">Hace falta conexión con tu PC para calcular las recomendaciones.</p></section>'
-    const l = (recos[f.tipoR] ?? []).filter((r) => !r.fuera), g = recos.gustos[f.tipoR === 'anime' ? 'anime' : 'cine'].slice(0, 6)
+    const l = (recos[f.tipoR] ?? []).filter((r) => !r.fuera || enLinea), g = recos.gustos[f.tipoR === 'anime' ? 'anime' : 'cine'].slice(0, 6)
     return `<section><h1>Para ti</h1><div class="chips">${Object.entries(TIPOS).map(([v, t]) => chip('tipoR', v, t, f.tipoR === v)).join('')}</div>
       <div class="desliza" style="margin-top:9px">${botonFiltros('parati')}${quitables(activos(f.parati))}</div>
       ${g.length ? `<p class="suave" style="margin-top:14px;max-width:62ch">Por lo que guardas y calificas, vas por: ${esc(g.join(', '))}.</p>` : ''}</section>
@@ -348,8 +354,8 @@ function pasar(d) {
   const { v, x } = vista(), n = fotosDe(fichaDe(debajo)).length
   history.replaceState(null, '', `#${v}/foto:${(+x.slice(5) + d + n) % n}`); pintar()
 }
-const filaReco = (r) => `<div class="rec"><button data-a="ver-reco" data-x="${r.ref}" aria-label="Ver ${esc(r.titulo)}"><span class="port"><span class="sin">${esc(r.titulo)}</span>${imagen(r.portada)}</span></button><div><h2>${esc(r.titulo)}</h2><p>${[esc(r.eps > 1 ? `${r.eps} caps × ${r.min ?? '?'} min` : r.min ? duracion(r.min) : r.anio ?? ''), nota(r)].filter(Boolean).join(' · ')}</p><p>${esc(r.por ? `Porque tienes ${r.por}` : r.porque.join(', ') || r.generos.slice(0, 3).join(', '))}</p>
-        <div class="botones${r.tipo === 'pelicula' ? '' : ' cuatro'}"><button class="boton si" data-a="reco-si" data-x="${r.ref}">Anotar</button><button class="boton" data-a="reco-visto" data-x="${r.ref}">Ya lo vi</button>${aMedias(r)}<button class="boton" data-a="reco-no" data-x="${r.ref}">Paso</button></div></div></div>`
+const filaReco = (r) => (r.fuera ? '<div class="rec ida"><span class="port"></span><p class="suave">Buscando otra para ti…</p></div>' : `<div class="rec${Date.now() - r.llego < 2000 ? ' llega' : ''}"><button data-a="ver-reco" data-x="${r.ref}" aria-label="Ver ${esc(r.titulo)}"><span class="port"><span class="sin">${esc(r.titulo)}</span>${imagen(r.portada)}</span></button><div><h2>${esc(r.titulo)}</h2><p>${[esc(r.eps > 1 ? `${r.eps} caps × ${r.min ?? '?'} min` : r.min ? duracion(r.min) : r.anio ?? ''), nota(r)].filter(Boolean).join(' · ')}</p><p>${Date.now() - r.llego < 6e4 ? '<b class="nueva">Nueva</b> ' : ''}${esc(r.ultimo ? `Por ${r.ultimo}, que marcaste hace poco` : r.por ? `Porque tienes ${r.por}` : r.porque.join(', ') || r.generos.slice(0, 3).join(', '))}</p>
+        <div class="botones${r.tipo === 'pelicula' ? '' : ' cuatro'}"><button class="boton si" data-a="reco-si" data-x="${r.ref}">Anotar</button><button class="boton" data-a="reco-visto" data-x="${r.ref}">Ya lo vi</button>${aMedias(r)}<button class="boton" data-a="reco-no" data-x="${r.ref}">Paso</button></div></div></div>`)
 
 // ---------- Filtro ----------
 const total = (i) => i.partes.filter((p) => p.estado !== 'por_estrenar').reduce((s, p) => s + (p.eps ?? p.emitidos ?? 0) * (p.min ?? 0), 0)

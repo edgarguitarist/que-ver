@@ -246,6 +246,38 @@ export function rasgos(f) {
   return r
 }
 
+/**
+ * Cuánto tira lo último que marcó. `ultimos`: [{ ficha, interes }], de lo más reciente a lo más viejo, con interés de -1 a 1.
+ * Devuelve una función: ficha → { puntos, por }. De qué va y quién la hace se miran aparte: si no, cuatro actores que no se
+ * repiten tapan que las dos sean de ciencia ficción. Compartir un género raro cuenta más que uno común.
+ */
+export function loUltimo(ultimos, fondo) {
+  const en = new Map()
+  for (const f of fondo) for (const r of rasgos(f)) en.set(r, (en.get(r) ?? 0) + 1)
+  const raro = (r) => Math.log((fondo.length + 2) / ((en.get(r) ?? 0) + 1)) ** 2, suma = (rs) => rs.reduce((s, r) => s + raro(r), 0)
+  const de = (f) => { const rs = rasgos(f), va = rs.filter((r) => /^[gt]:/.test(r)); return { va, quien: rs.filter((r) => r.startsWith('e:')), largo: Math.sqrt(suma(va)) || 1 } }
+  const us = ultimos.map(({ ficha, interes }, k) => ({ titulo: ficha.titulo, ...de(ficha), peso: interes * 0.75 ** k }))
+  return (f) => {
+    const x = de(f)
+    let total = 0, mejor = { v: 0.2, por: null }
+    for (const u of us) {
+      const va = suma(x.va.filter((r) => u.va.includes(r))) / (x.largo * u.largo), v = u.peso * (va ** 2 + (x.quien.some((r) => u.quien.includes(r)) ? 0.6 : 0))
+      total += v
+      if (v > mejor.v) mejor = { v, por: u.titulo }
+    }
+    return { puntos: 2.4 * Math.tanh(total), por: mejor.por }
+  }
+}
+/**
+ * Lo recomendado de nuevo sobre lo que ya se ve: cada tarjeta que sigue valiendo se queda en su sitio, y en el hueco de la
+ * que tocaste (o de la que dejó de encajar) entra una nueva.
+ */
+export function acomodar(antes, ahora, ya) {
+  const nuevas = new Map(ahora.map((r) => [r.ref, r])), viejas = new Set(antes.map((r) => r.ref)), entran = ahora.filter((r) => !viejas.has(r.ref))
+  const entra = () => { const r = entran.shift(); return r && { ...r, llego: ya } }
+  return [...antes.map((r) => (nuevas.has(r.ref) ? { ...nuevas.get(r.ref), llego: r.llego, fuera: r.fuera } : entra())), ...entran.splice(0).map((r) => ({ ...r, llego: ya }))].filter(Boolean)
+}
+
 /** Lo que se puede marcar en «¿Qué no te gustó?»: [rasgo, texto]. La trama es de ese título y no dice nada de otros. */
 export const motivosDe = (f) => [['trama', 'La trama'], ...rasgos(f).map((r) => [r, r.startsWith('d:') ? `Los años ${+r.slice(2) < 2000 ? r.slice(4) : r.slice(2)}` : r.slice(2)])]
 

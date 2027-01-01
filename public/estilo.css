@@ -115,6 +115,11 @@ section > h2 { margin-bottom: 11px; }
 /* Para ti */
 .recos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 18px 26px; }
 .rec { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 15px; align-items: center; content-visibility: auto; contain-intrinsic-size: auto 156px; }
+.rec.ida { opacity: .5; min-height: 156px; }
+.rec.llega { animation: llega .5s ease-out; }
+@keyframes llega { from { opacity: 0; transform: translateY(10px); } }
+@media (prefers-reduced-motion: reduce) { .rec.llega { animation: none; } }
+.rec .nueva { color: var(--tinta); margin-right: 3px; }
 .rec h2 { font-size: 17px; line-height: 1.2; }
 .rec p { font-size: 14px; color: var(--suave); margin-top: 4px; line-height: 1.35; }
 .rec .botones { margin-top: 10px; gap: 8px; }

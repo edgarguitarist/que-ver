@@ -7,7 +7,7 @@ import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import * as F from './lib/fuentes.js'
 import { buscarNoticias, elegirNoticias, nombresBase, temporadaDe } from './lib/noticias.js'
-import { cumple, elegir, enQueVas, filtroLimpio, leerNota, marcarParte, nombrar, nombreEspanol, normal, perfil, pesoGusto, puntuar, reabrir, segunEp, vistoHasta } from './public/nucleo.js'
+import { cumple, elegir, enQueVas, filtroLimpio, leerNota, loUltimo, marcarParte, nombrar, nombreEspanol, normal, perfil, pesoGusto, puntuar, reabrir, segunEp, vistoHasta } from './public/nucleo.js'
 
 const AQUI = import.meta.dirname
 const PUERTO = Number(process.env.PUERTO ?? 4330)
@@ -469,11 +469,19 @@ const perfilActual = (items) => Object.fromEntries(['anime', 'cine'].map((m) => 
   catalogo().filter((f) => mundo(f) === m),
 )]))
 
+/** Lo último que marcó, de lo más reciente a lo más viejo: cuánto le interesó cada cosa. */
+function ultimosDe(items, m) {
+  const pasos = new Map(sql('SELECT * FROM descartes').all().map((d) => [d.ref, d.creado]))
+  const interes = (i) => (i.motivos.length ? 0 : i.estrellas ? [-1, -0.6, 0.1, 0.7, 1][i.estrellas - 1] : { pendiente: 0.7, viendo: 0.8, abandonado: -0.6 }[i.estado] ?? 0.3)
+  return [...items.filter((i) => i.ficha).map((i) => ({ ficha: i.ficha, interes: interes(i), al: i.cambiado })), ...pasados().map((ficha) => ({ ficha, interes: -0.5, al: pasos.get(ficha.ref) }))]
+    .filter((x) => mundo(x.ficha) === m).sort((a, b) => b.al - a.al).slice(0, 12)
+}
 /** Lo que no tienes anotado ni descartaste, puntuado según tus gustos. */
 function puntuarNuevos(fuente, esContinuacion = (f) => (f.saga ?? []).some((s) => s.r === 'PREQUEL')) {
   const { items } = estadoCompleto(), p = perfilActual(items)
   const mios = new Set(items.flatMap((i) => (i.ref ? (i.ref.startsWith('a') ? saga(i.ref).refs : [i.ref]) : [])))
   const fuera = new Set(sql('SELECT ref FROM descartes').all().map((r) => r.ref))
+  const tira = Object.fromEntries(['anime', 'cine'].map((m) => [m, loUltimo(ultimosDe(items, m), catalogo().filter((f) => mundo(f) === m))]))
   // Voz de la comunidad: «a quien le gustó X le gustó Y», pesada por lo que a ti te pareció X.
   const eco = new Map()
   for (const i of items) {
@@ -482,9 +490,12 @@ function puntuarNuevos(fuente, esContinuacion = (f) => (f.saga ?? []).some((s) =
     const max = Math.max(1, ...rs.map(([, r]) => r))
     for (const [ref, r] of rs) { const e = eco.get(ref) ?? { s: 0, de: null, m: 0 }; const x = w * (r / max); e.s += x; if (x > e.m) { e.m = x; e.de = i.ficha.titulo } eco.set(ref, e) }
   }
-  return fuente.filter((f) => !mios.has(f.ref) && !fuera.has(f.ref) && !f.adulto && f.estado !== 'cancelada' && !esContinuacion(f)).map((f) => {
-    const { puntos, porque } = puntuar(f, p[mundo(f)]), e = eco.get(f.ref)
-    return { ...breve(f), minutos: (f.tipo === 'pelicula' ? 1 : f.eps ?? 0) * (f.min ?? 0), puntos: puntos + (e ? 1.2 * Math.tanh(e.s) : 0), porque, por: e?.m > 0.3 ? e.de : null }
+  // El OVA o el especial de algo que ya tienes no es un título nuevo.
+  const titulos = items.filter((i) => i.tipo === 'anime' && i.ficha).map((i) => normal(i.ficha.titulo)).filter((t) => t.length > 3)
+  const extra = (f) => ['OVA', 'SPECIAL', 'MUSIC'].includes(f.formato) && titulos.some((t) => normal(f.titulo).startsWith(t))
+  return fuente.filter((f) => !extra(f) && !mios.has(f.ref) && !fuera.has(f.ref) && !f.adulto && f.estado !== 'cancelada' && !esContinuacion(f)).map((f) => {
+    const { puntos, porque } = puntuar(f, p[mundo(f)]), e = eco.get(f.ref), u = tira[mundo(f)](f)
+    return { ...breve(f), minutos: (f.tipo === 'pelicula' ? 1 : f.eps ?? 0) * (f.min ?? 0), puntos: puntos + (e ? 1.2 * Math.tanh(e.s) : 0) + u.puntos, porque, ultimo: u.por, por: e?.m > 0.3 ? e.de : null }
   }).sort((a, b) => b.puntos - a.puntos)
 }
 let recos = null, recosAl = 0
@@ -497,7 +508,7 @@ function paraTi(q) {
     revisarDonde().catch((e) => console.error('dónde ver', e.message))
   }
   const pasan = recos.lista.filter((f) => cumple(f, q)), de = (t, n) => pasan.filter((f) => f.tipo === t).slice(0, n)
-  return { anime: de('anime', 40), pelicula: de('pelicula', 40), serie: de('serie', 24), gustos: recos.gustos, facetas: facetas(recos.lista) }
+  return { anime: de('anime', 40), pelicula: de('pelicula', 40), serie: de('serie', 40), gustos: recos.gustos, facetas: facetas(recos.lista) }
 }
 /** Qué géneros y nombres se pueden elegir en el filtro, con cuántos títulos tiene cada uno. */
 function facetas(lista) {
@@ -645,7 +656,7 @@ export const servidor = http.createServer(async (req, res) => {
     if (!res.headersSent) responder(req, res, e.codigo ?? (e instanceof SyntaxError || /no válid/.test(e.message) ? 400 : 502), { error: e.message })
   }
 })
-export { aplicar, db, pistasDe, revisar, identificarPendientes, estadoCompleto, buscar, asignar }
+export { aplicar, db, paraTi, pistasDe, revisar, identificarPendientes, estadoCompleto, buscar, asignar }
 
 if (process.argv[1] === import.meta.filename || process.env.pm_id !== undefined) {
   servidor.listen(PUERTO, () => console.log(`Qué ver en http://localhost:${PUERTO}`))

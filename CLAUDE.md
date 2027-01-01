@@ -35,6 +35,8 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
 - **«Para ti» aprende de todo**: notas, estados, «Paso» (un poco en contra) y los motivos de una nota baja (`motivos`). Si dice qué
   no le gustó, pesa en contra solo eso; la trama no dice nada de otros títulos. Los motivos son opcionales: no quiere más pasos.
   Lo que la gente recomienda a partir de lo recién anotado entra como candidato al momento (`ampliarCatalogo`).
+  **Tiene que verse que cambia** (reclamo del 1-ene-2027: entraba un título al final y arriba todo igual): lo último que marca
+  pesa mucho (`loUltimo`) y lo nuevo entra en el hueco de la tarjeta que tocó, sin mover las demás (`acomodar`).
 - «Dónde verlo» es la API interna de JustWatch para Ecuador. Solo devuelve lo disponible en el país, así que «sin
   resultado» casi siempre significa que no está. **Consultarla despacio**: el 26-dic-2026 respondió 403 tras unas 700
   consultas seguidas; ante un rechazo se pausa dos días, no se intenta esquivar. `mismaObra` impide tomar la plataforma de otra obra: el id de IMDb en
