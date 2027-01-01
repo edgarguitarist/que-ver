@@ -7,7 +7,7 @@ import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import * as F from './lib/fuentes.js'
 import { buscarNoticias, elegirNoticias, nombresBase, temporadaDe } from './lib/noticias.js'
-import { cumple, elegir, enQueVas, filtroLimpio, leerNota, loUltimo, marcarParte, nombrar, nombreEspanol, normal, perfil, pesoGusto, porNombre, puntuar, reabrir, segunEp, vistoHasta } from './public/nucleo.js'
+import { cumple, elegir, enPausa, enQueVas, filtroLimpio, leerNota, loUltimo, marcarParte, nombrar, nombreEspanol, normal, perfil, pesoGusto, porNombre, puntuar, reabrir, segunEp, vistoHasta } from './public/nucleo.js'
 
 const AQUI = import.meta.dirname
 const PUERTO = Number(process.env.PUERTO ?? 4330)
@@ -328,7 +328,7 @@ function identificarPendientes() {
 }
 
 // ---------- Cambios (web y app mandan la misma lista de operaciones) ----------
-const ESTADOS = new Set(['pendiente', 'viendo', 'visto', 'abandonado'])
+const ESTADOS = new Set(['pendiente', 'viendo', 'pausa', 'visto', 'abandonado'])
 const TIPOS = new Set(['anime', 'pelicula', 'serie'])
 const texto = (x, max = 200) => { if (typeof x !== 'string' || !x.trim() || x.length > max) throw new Error('Texto no válido'); return x.trim() }
 const OPS = {
@@ -352,7 +352,7 @@ const OPS = {
     // Con `ref`, lo dijo al elegir un título: cuenta hasta esa temporada. Sin él, es el botón de la ficha: todo.
     if (estado === 'visto' && it.ref && ref) return marcarHasta(it, ref, partesEn(it.ref, c))
     if (estado === 'visto' && it.ref) marcarVistoTodo(uid, partesEn(it.ref, c))
-    if (estado === 'viendo' && it.ref) {
+    if ((estado === 'viendo' || estado === 'pausa') && it.ref) {
       const vs = vistasDe(uid), r = reabrir(partesEn(it.ref, c), vs, it.ep, it.en)
       for (const v of vs) if (!r.vistas.includes(v)) sql('DELETE FROM vistas WHERE uid = ? AND parte = ?').run(uid, v)
       sql('UPDATE items SET ep = ?, en = ? WHERE uid = ?').run(r.ep, r.en, uid)
@@ -376,7 +376,7 @@ const OPS = {
     // Las versiones anteriores de la app no dicen de qué temporada es el capítulo: es de la que mostraban.
     // Si todavía no se conocen sus temporadas, se recuerda la que dijo.
     const en = ps.some((p) => p.id === parte) || (!ps.length && typeof parte === 'string' && parte.length < 20) ? parte : enQueVas(it, ps, vs).sigue
-    sql('UPDATE items SET ep = ?, en = ?, estado = ? WHERE uid = ?').run(n, en, parte && !n ? 'viendo' : segunEp(ps, vs, n, en), uid)
+    sql('UPDATE items SET ep = ?, en = ?, estado = ? WHERE uid = ?').run(n, en, enPausa(it.estado, parte && !n ? 'viendo' : segunEp(ps, vs, n, en)), uid)
   },
   calificar({ uid, estrellas, opinion, motivos }) {
     if (estrellas !== null && ![1, 2, 3, 4, 5].includes(estrellas)) throw new Error('Calificación no válida')
@@ -472,7 +472,7 @@ const perfilActual = (items) => Object.fromEntries(['anime', 'cine'].map((m) => 
 /** Lo último que marcó, de lo más reciente a lo más viejo: cuánto le interesó cada cosa. */
 function ultimosDe(items, m) {
   const pasos = new Map(sql('SELECT * FROM descartes').all().map((d) => [d.ref, d.creado]))
-  const interes = (i) => (i.motivos.length ? 0 : i.estrellas ? [-1, -0.6, 0.1, 0.7, 1][i.estrellas - 1] : { pendiente: 0.7, viendo: 0.8, abandonado: -0.6 }[i.estado] ?? 0.3)
+  const interes = (i) => (i.motivos.length ? 0 : i.estrellas ? [-1, -0.6, 0.1, 0.7, 1][i.estrellas - 1] : { pendiente: 0.7, viendo: 0.8, pausa: 0.4, abandonado: -0.6 }[i.estado] ?? 0.3)
   return [...items.filter((i) => i.ficha).map((i) => ({ ficha: i.ficha, interes: interes(i), al: i.cambiado })), ...pasados().map((ficha) => ({ ficha, interes: -0.5, al: pasos.get(ficha.ref) }))]
     .filter((x) => mundo(x.ficha) === m).sort((a, b) => b.al - a.al).slice(0, 12)
 }

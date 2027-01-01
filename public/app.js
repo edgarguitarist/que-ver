@@ -1,4 +1,4 @@
-import { acomodar, anteriores, coincide, cumple, enQueVas, filtroLimpio, marcarParte, marcasHasta, motivosDe, normal, reabrir, segunEp, temporada, vistoHasta } from './nucleo.js'
+import { acomodar, anteriores, coincide, cumple, enPausa, enQueVas, filtroLimpio, marcarParte, marcasHasta, motivosDe, normal, reabrir, segunEp, temporada, vistoHasta } from './nucleo.js'
 
 // ---------- Conexión: fetch en la web; en la app de Android, el puente nativo (sin límites de red local) ----------
 const nativo = window.Nativo
@@ -30,11 +30,11 @@ const LOCAL = {
   estado: (c, i) => {
     i.base.estado = c.estado
     if (c.estado === 'pendiente') { i.vistas = []; i.base.ep = 0; i.base.en = null }
-    if (c.estado === 'viendo') { const r = reabrir(i.partes, i.vistas, i.base.ep, i.base.en); i.vistas = r.vistas; i.base.ep = r.ep; i.base.en = r.en }
+    if (c.estado === 'viendo' || c.estado === 'pausa') { const r = reabrir(i.partes, i.vistas, i.base.ep, i.base.en); i.vistas = r.vistas; i.base.ep = r.ep; i.base.en = r.en }
     if (c.estado === 'visto') { i.vistas = i.partes.filter((p) => p.estado === 'emitida').map((p) => p.id); i.base.ep = i.partes.find((p) => p.estado === 'en_emision')?.emitidos ?? 0 }
   },
   parte: (c, i) => { const { vistas, ...base } = marcarParte(i.base, i.partes, i.vistas, c.parte, c.vista); i.vistas = vistas; i.base = base },
-  ep: (c, i) => { i.base = { estado: c.n ? segunEp(i.partes, i.vistas, c.n, c.parte) : 'viendo', ep: c.n, en: c.parte } },
+  ep: (c, i) => { i.base = { estado: enPausa(i.base.estado, c.n ? segunEp(i.partes, i.vistas, c.n, c.parte) : 'viendo'), ep: c.n, en: c.parte } },
   calificar: (c, i) => { i.estrellas = c.estrellas; i.opinion = c.opinion || null; i.motivos = c.motivos ?? [] },
   borrar: (c) => { datos.items = datos.items.filter((i) => i.uid !== c.uid) },
   identificar: (c, i) => { i.candidatos = null; i.buscado = false },
@@ -101,7 +101,7 @@ async function cargarRecos() {
 
 // ---------- Textos ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
-const ESTADOS = { pendiente: 'Por ver', viendo: 'Viendo', espera: 'Al día', visto: 'Terminados', abandonado: 'Dropeados' }
+const ESTADOS = { pendiente: 'Por ver', viendo: 'Viendo', pausa: 'A medias', espera: 'Al día', visto: 'Terminados', abandonado: 'Dropeados' }
 const TIPOS = { anime: 'Anime', pelicula: 'Películas', serie: 'Series' }
 // Paradas de la barra de tiempo, en minutos; la última es «sin límite».
 const TIEMPOS = [30, 60, 90, 120, 150, 180, 240, 330, 420, 600, 900, 1200, 1800, 3000, null]
@@ -156,7 +156,7 @@ function abajo(i) {
   const s = parte(i, i.sigue)
   if (i.nueva && s) return `<span class="abajo nueva">${i.caps ? `+${cuantas(i.caps, 'cap', 'caps')}` : esc(s.nombre)}</span>`
   if (i.estado === 'espera' && s?.proximo) return `<span class="abajo">Cap. ${s.proximo.n}, ${fecha(s.proximo.en)}</span>`
-  return i.estado === 'viendo' && i.ep ? `<span class="abajo">Vas por el ${i.ep}</span>` : ''
+  return i.ep && ['viendo', 'pausa'].includes(i.estado) ? `<span class="abajo">${i.estado === 'pausa' ? 'Quedaste en el' : 'Vas por el'} ${i.ep}</span>` : ''
 }
 const card = (i, pie = medida(i)) => `<a class="card" href="${enlace(i)}"><span class="port"><span class="sin">${esc(titulo(i))}</span>${imagen(i.ficha?.portada)}${i.estrellas ? `<span class="punt mia" aria-label="Le pusiste ${i.estrellas} de 5">Tú ${ICONO.estrella}${i.estrellas}</span>` : ''}${i.ficha?.nota ? `<span class="punt" aria-label="Nota del público ${decimal(i.ficha.nota)} de 5">${ICONO.estrella}${decimal(i.ficha.nota)}</span>` : ''}${abajo(i)}</span><b>${esc(titulo(i))}</b><small>${esc(pie)}</small></a>`
 /** Lo buscado está dentro de otra ficha: sale con su nombre y su portada, y dice dónde está. Las notas son de la ficha entera, no suyas. */
@@ -186,7 +186,8 @@ const VISTAS = {
     const cabe = it.filter((i) => i.estado === 'pendiente' && i.minutos > 0 && cumple(comoFiltro(i), f.hoy, datos.mias)).sort(porAfin)
     const e = cabe[salto % (cabe.length || 1)]
     const dudas = it.filter((i) => !i.ref && i.buscado), nuevas = it.filter((i) => i.nueva)
-    const medias = it.filter((i) => i.estado === 'viendo' && !nuevas.includes(i)).sort((a, b) => b.cambiado - a.cambiado)
+    // Solo lo que ve ahora: lo que dejó para después está en «A medias», en Mi lista.
+    const ahora = it.filter((i) => i.estado === 'viendo' && !nuevas.includes(i)).sort((a, b) => b.cambiado - a.cambiado)
     const orden = (a, b) => parte(a, a.anunciada).estreno.orden - parte(b, b.anunciada).estreno.orden
     const esperas = it.filter((i) => i.estado === 'espera').sort((a, b) => (a.anunciada && b.anunciada ? orden(a, b) : a.anunciada ? 1 : -1))
     const anuncios = it.filter((i) => i.anunciada && i.estado !== 'espera' && i.estado !== 'abandonado' && parte(i, i.anunciada).estreno.precision !== 'nada').sort(orden)
@@ -202,7 +203,7 @@ const VISTAS = {
         <div class="tres"><button class="boton si" data-a="empezar" data-u="${esc(e.uid)}">${e.tipo === 'pelicula' ? 'Ver ficha' : 'Empezar'}</button>${e.tipo === 'pelicula' ? '' : `<a class="boton" href="${enlace(e)}">De qué trata</a>`}${cabe.length > 1 ? '<button class="boton" data-a="otra">Sugerir otra</button>' : ''}</div>`
         : `<h1>No tienes nada así</h1><p>Ningún título de tu lista cumple todo lo que pediste.</p><div class="tres"><a class="boton si" href="#hoy/filtros">Cambiar filtros</a></div>`}</div></div>
       ${fila('Salió algo nuevo de lo que terminaste', nuevas, (i) => tira(i, novedad(i), '<span class="fecha">Nuevo</span>'))}
-      ${fila('Sigue viendo', medias, (i) => { const p = parte(i, i.sigue); return tira(i, p ? `${p.nombre}${i.ep ? `, cap. ${i.ep + 1}` : ''}${i.minutos ? `, faltan ${duracion(i.minutos)}` : ''}` : '') })}
+      ${fila('Sigue viendo', ahora, (i) => { const p = parte(i, i.sigue); return tira(i, p ? `${p.nombre}${i.ep ? `, cap. ${i.ep + 1}` : ''}${i.minutos ? `, faltan ${duracion(i.minutos)}` : ''}` : '') })}
       ${fila('Estás esperando', esperas, conFecha)}
       ${fila('Próximos estrenos de tu lista', anuncios, conFecha)}
       ${dudas.length ? `<section><h2>¿Cuál de estos es?${dudas.length > 1 ? ` <span class="suave" style="font-weight:500">${dudas.length} sin identificar</span>` : ''}</h2>${duda(dudas[0])}</section>` : ''}</div>`
@@ -272,13 +273,13 @@ function ficha(i) {
   // Si ya no te queda nada por ver, lo que interesa es lo que viene: va arriba.
   const alDia = hecho || !salidas.length
   const est = (v, t) => `<button data-a="estado" ${u} data-x="${v}" aria-pressed="${v === 'visto' ? hecho : i.estado === v}">${t}</button>`
-  const principal = hecho || i.estado === 'abandonado' || !salidas.length ? '' : i.estado === 'pendiente' && !peli ? `<button class="boton si" data-a="estado" ${u} data-x="viendo">Empezar</button>` : `<button class="boton si" data-a="estado" ${u} data-x="visto">${peli ? 'Ya la vi' : 'Terminado'}</button>`
+  const principal = hecho || i.estado === 'abandonado' || !salidas.length ? '' : i.estado === 'pendiente' && !peli ? `<button class="boton si" data-a="estado" ${u} data-x="viendo">Empezar</button>` : i.estado === 'pausa' ? `<button class="boton si" data-a="estado" ${u} data-x="viendo">Retomar</button>` : `<button class="boton si" data-a="estado" ${u} data-x="visto">${peli ? 'Ya la vi' : 'Terminado'}</button>`
   return `<div class="ficha">${cartel(x, nombresDe(x))}
     <section style="padding-top:8px"><p style="margin-bottom:12px;color:var(--texto)">${esc([x.anio, medida(i), incluidas(x).slice(0, 2).map((d) => d.n).join(', ')].filter(Boolean).join(' · '))}</p>
       ${principal || x.trailer ? `<div class="dos">${principal}${trailer(x)}</div>` : ''}
-      <div class="estados">${est('pendiente', 'Por ver')}${peli ? '' : est('viendo', 'Viendo')}${est('visto', peli ? 'Vista' : 'Terminado')}${est('abandonado', 'Dropeado')}</div>
+      <div class="estados">${est('pendiente', 'Por ver')}${peli ? '' : est('viendo', 'Viendo') + est('pausa', 'A medias')}${est('visto', peli ? 'Vista' : 'Terminado')}${est('abandonado', 'Dropeado')}</div>
       ${situacion(i) ? `<p style="margin-top:12px">${esc(situacion(i))}</p>` : ''}
-      ${i.estado === 'viendo' && i.partes.some(porCapitulos) ? `<button class="boton lleno" style="margin-top:12px" data-a="abrir-vas" ${u}>Decir en qué me quedé</button>` : ''}
+      ${['viendo', 'pausa'].includes(i.estado) && i.partes.some(porCapitulos) ? `<button class="boton lleno" style="margin-top:12px" data-a="abrir-vas" ${u}>Decir en qué me quedé</button>` : ''}
       <div class="voto"><div><small>Tu calificación</small>${estrellasDe(i.estrellas, i.uid, 'votar')}</div>${x.nota ? `<div class="publico"><small>${i.tipo === 'anime' ? 'AniList' : 'IMDb'}</small><b aria-label="${decimal(x.nota)} de 5">${decimal(x.nota)}</b><span class="medias" aria-hidden="true">${ICONO.estrella.repeat(5)}<span style="width:${Math.round(x.nota / 10) * 10}%">${ICONO.estrella.repeat(5)}</span></span></div>` : ''}</div>
       ${i.opinion ? `<p class="opinion">«${esc(i.opinion)}»</p>` : ''}${i.motivos?.length ? `<p class="suave" style="margin-top:10px">No te gustó: ${esc(motivosDe(x).filter(([m]) => i.motivos.includes(m)).map(([m, t]) => (/^(trama|d:)/.test(m) ? t.toLowerCase() : t)).join(', '))}.</p>` : ''}</section>
     ${alDia ? anuncios(i) : ''}${trata(x)}
@@ -339,7 +340,7 @@ function enQueQuede(i) {
   ${p || llegan ? `${ps.length > 1 ? `<div class="hasta"><b>${unidad(i) === 'parte' ? 'Parte' : 'Temporada'}</b>${numeros('vas-parte', ps, p.id)}</div>` : llegan ? '<p class="suave" style="margin-top:10px" role="status">Trayendo sus temporadas…</p>' : ''}
   <label>Último capítulo que viste${max ? `, de ${max}` : ''}<input id="vas-n" class="campo" style="margin-top:6px" type="number" inputmode="numeric" enterkeyhint="done" min="0" max="${max ?? 5000}" placeholder="Si no te acuerdas, déjalo vacío" value="${esc(vas.n)}"></label>
   ${antes ? `<p class="suave" style="margin-bottom:14px">${antes === 1 ? `La ${unidad(i)} anterior queda como vista` : `Las ${antes} ${unidad(i)}s anteriores quedan como vistas`}.</p>` : ''}
-  <button class="boton si lleno" data-a="guardar-vas">Guardar</button>` : `<p class="vacio">Ya quedó en «Viendo».${enLinea === false ? ' Podrás decir el capítulo cuando vuelva la conexión con tu PC.' : ''}</p>`}
+  <button class="boton si lleno" data-a="guardar-vas">Guardar</button>` : `<p class="vacio">Ya quedó en «${ESTADOS[i.estado] ?? 'Viendo'}».${enLinea === false ? ' Podrás decir el capítulo cuando vuelva la conexión con tu PC.' : ''}</p>`}
   <button class="boton nada lleno" data-a="volver">Ahora no</button>`)
 }
 function abrirVas(uid, cual = null) { vas = { uid, parte: cual, n: datos.items.find((z) => z.uid === uid).ep || '' }; location.hash = `${vista().v}/vas:${encodeURIComponent(uid)}` }
@@ -360,7 +361,7 @@ const filaReco = (r) => (r.fuera ? '<div class="rec ida"><span class="port"></sp
 // ---------- Filtro ----------
 const total = (i) => i.partes.filter((p) => p.estado !== 'por_estrenar').reduce((s, p) => s + (p.eps ?? p.emitidos ?? 0) * (p.min ?? 0), 0)
 /** Lo pendiente se mide por lo que te falta; lo demás, por lo que dura entero. */
-const comoFiltro = (i) => ({ ...i.ficha, tipo: i.tipo, minutos: ['pendiente', 'viendo'].includes(i.estado) ? i.minutos : total(i) })
+const comoFiltro = (i) => ({ ...i.ficha, tipo: i.tipo, minutos: ['pendiente', 'viendo', 'pausa'].includes(i.estado) ? i.minutos : total(i) })
 /** Filtros puestos: [clave, texto]. */
 function activos(q) {
   return [
@@ -426,7 +427,7 @@ function situacion(i) {
   const s = parte(i, i.sigue), a = parte(i, i.anunciada)
   if (i.nueva) return `${novedad(i)}. Lo habías terminado.`
   if (i.estado === 'espera') return s ? `Terminaste lo que ha salido.${s.proximo ? ` El capítulo ${s.proximo.n} sale el ${fecha(s.proximo.en)}.` : ' Sigue en emisión.'}` : `Terminaste lo que hay. ${a.nombre}: ${a.estreno.precision === 'nada' ? 'anunciada, sin fecha' : `sale en ${a.estreno.texto}`}.`
-  if (i.estado === 'viendo' && s) return `Vas por ${COMUN.test(s.nombre) ? 'la ' : ''}${enFrase(s)}${i.ep ? `, capítulo ${i.ep}` : ''}.`
+  if (['viendo', 'pausa'].includes(i.estado) && s) return `${i.estado === 'pausa' ? 'Lo dejaste en' : 'Vas por'} ${COMUN.test(s.nombre) ? 'la ' : ''}${enFrase(s)}${i.ep ? `, capítulo ${i.ep}` : ''}.`
   return ''
 }
 const trata = (x) => `<section><h2>De qué trata</h2><p class="suave">${esc([...x.generos, ...x.temas].join(', '))}</p>${x.sinopsis ? `<p class="sinopsis" lang="${x.es ? 'es' : 'en'}">${esc(x.sinopsis)}</p>` : ''}</section>
@@ -478,12 +479,12 @@ function anotar() {
   return `<div class="ficha">${CERRAR}<section style="padding-top:calc(24px + env(safe-area-inset-top))"><h1 style="margin-right:56px">${nuevo.corrige ? 'Buscar con otro nombre' : 'Anotar'}</h1>
     <form data-a="anotar" style="margin-top:16px"><input id="nota" class="campo" placeholder="Nombre, como te acuerdes" aria-label="Nombre" maxlength="200" autocomplete="off" enterkeyhint="search" value="${esc(nuevo.nota)}">
     <p class="rotulo">Buscar en</p>${segmento('n-tipo', 'Buscar en', { anime: 'Anime', pelicula: 'Películas', serie: 'Series', '': 'Todo' }, nuevo.tipo)}
-    ${nuevo.corrige ? '' : `<div class="fijo"><p class="rotulo">Al tocar un título, guardarlo como</p>${segmento('n-estado', 'Guardarlo como', { pendiente: COMO.pendiente, viendo: COMO.viendo, visto: COMO.visto }, nuevo.estado)}</div>`}
+    ${nuevo.corrige ? '' : `<div class="fijo"><p class="rotulo">Al tocar un título, guardarlo como</p>${segmento('n-estado', 'Guardarlo como', { pendiente: COMO.pendiente, viendo: COMO.viendo, pausa: COMO.pausa, visto: COMO.visto }, nuevo.estado)}</div>`}
     <p class="suave" style="margin-top:16px" id="pista" role="status"></p><div class="res" id="res"></div>
     <button class="boton lleno" style="margin:18px 0 28px" id="asi">${nuevo.corrige ? 'Buscar de nuevo' : 'No está: anotarlo así'}</button></form></section></div>`
 }
 // Los mismos nombres en los botones y en la etiqueta de cada resultado.
-const COMO = { pendiente: 'Quiero verlo', viendo: 'Lo estoy viendo', espera: 'Voy al día', visto: 'Ya lo vi', abandonado: 'Dropeado', extra: 'Extra de uno que tienes' }
+const COMO = { pendiente: 'Quiero verlo', viendo: 'Lo estoy viendo', pausa: 'A medias', espera: 'Voy al día', visto: 'Ya lo vi', abandonado: 'Dropeado', extra: 'Extra de uno que tienes' }
 /** Lo que tienes de un resultado: él mismo u otra temporada suya. */
 const mio = (c) => datos.items.find((z) => z.uid === c.tengo) ?? datos.items.find((z) => z.ref === c.ref || z.partes.some((p) => p.id === c.ref))
 /** En qué estado está un resultado de la búsqueda, o null si no lo tienes. En una saga, cada temporada por separado. */
@@ -521,7 +522,7 @@ function verResultado() {
   const datosDe = [x.anio, f ? (f.tipo === 'pelicula' ? f.min && duracion(f.min) : f.eps && `${cuantas(f.eps, 'cap', 'caps')}${f.min ? ` × ${f.min} min` : ''}`) : c.detalle, n > 1 && `${n} ${u}s`]
   const boton = (v) => `<button class="boton${(e ?? nuevo.estado) === v ? ' si' : ''}" data-a="guardar-ver" data-x="${v}">${COMO[v]}</button>`
   return `<div class="ficha"><button class="cerrar" data-a="volver" aria-label="Volver a los resultados">${ICONO.cerrar}</button><div class="cartel">${imagen(f ? enGrande(apaisada(f)) : c.portada, c.portada)}<div class="dentro"><h1>${esc(x.titulo)}</h1>${f ? nombresDe(f) : ''}<p>${[esc(datosDe.filter(Boolean).join(' · ')), f && nota(f)].filter(Boolean).join(' · ')}</p></div></div>
-    <section style="padding-top:12px">${e ? `<p class="suave" style="margin-bottom:10px">Ya lo tienes: ${COMO[e].toLowerCase()}.</p>` : ''}<div class="dos">${nuevo.corrige ? `<button class="boton si" data-a="elegir" data-x="${k}">Es este</button>` : e === 'extra' ? '' : ['pendiente', 'viendo', 'visto'].map(boton).join('')}${f ? trailer(f) : ''}</div></section>
+    <section style="padding-top:12px">${e ? `<p class="suave" style="margin-bottom:10px">Ya lo tienes: ${COMO[e].toLowerCase()}.</p>` : ''}<div class="dos">${nuevo.corrige ? `<button class="boton si" data-a="elegir" data-x="${k}">Es este</button>` : e === 'extra' ? '' : ['pendiente', 'viendo', 'pausa', 'visto'].map(boton).join('')}${f ? trailer(f) : ''}</div></section>
     ${f ? `${trata(f)}${ps.length > 1 ? `<section><h2>${u === 'parte' ? 'Partes' : 'Temporadas'}</h2><ul class="partes">${ps.map((p) => `<li><div><b>${esc(p.nombre)}</b><small>${esc([p.titulo && p.titulo !== f.titulo && p.titulo !== p.nombre && p.titulo, p.eps > 1 && `${p.eps} caps`, p.min && `${p.min} min`, p.estado !== 'por_estrenar' && p.estreno.texto].filter(Boolean).join(' · '))}</small></div>${p.estado === 'por_estrenar' ? etiqueta(p) : ''}</li>`).join('')}</ul></section>` : ''}${dondeVerlo(f)}
       ${f.equipo?.length ? `<section><h2>${f.tipo === 'anime' ? 'Estudio' : 'Dirección y reparto'}</h2><p class="suave">${esc(f.equipo.join(', '))}</p></section>` : ''}<div style="height:30px"></div>`
       : `<section style="padding-bottom:30px"><p class="suave" role="status">${error ? 'No pude traer su ficha. Prueba otra vez en un momento.' : 'Trayendo su ficha…'}</p></section>`}</div>`
@@ -609,10 +610,10 @@ const recoDe = (ref) => [...['anime', 'pelicula', 'serie'].flatMap((t) => recos?
 function anotarReco(ref, estado) {
   const r = recoDe(ref), uid = id(), enHoja = vista().x?.startsWith('reco:'); r.fuera = true
   cambiar('agregar', { uid, nota: r.titulo, tipo: r.tipo, estado, ref, ficha: r })
-  avisar({ visto: 'Guardado como visto', viendo: 'Guardado en «Viendo»' }[estado] ?? 'Anotado')
+  avisar({ visto: 'Guardado como visto', viendo: 'Guardado en «Viendo»', pausa: 'Guardado en «A medias»' }[estado] ?? 'Anotado')
   // Lo visto se califica enseguida, y de lo que quedó a medias se pregunta por dónde vas. Esa hoja ocupa el lugar de la
   // ficha, para que al cerrarla vuelvas a la lista.
-  const luego = { visto: (u) => abrirVoto(u, null, true), viendo: abrirVas }[estado]
+  const luego = { visto: (u) => abrirVoto(u, null, true), viendo: abrirVas, pausa: abrirVas }[estado]
   if (luego) { if (enHoja) history.replaceState(null, '', `#${vista().v}`); luego(uid) } else if (enHoja) history.back()
 }
 /** Tocar un resultado lo deja en el estado elegido arriba, tantas veces como haga falta y sin cerrar Anotar. */
@@ -630,7 +631,7 @@ function ponerEstado(c, e = nuevo.estado) {
   }
   pintarResultados()
   if (e === 'visto') abrirVoto(c.tengo, null, true)
-  else if (e === 'viendo') abrirVas(c.tengo, c.ref)
+  else if (e === 'viendo' || e === 'pausa') abrirVas(c.tengo, c.ref)
   else avisar(hoy === e ? `Ya estaba en «${COMO[e]}»` : `${c.titulo}: «${COMO[e]}»`)
 }
 /** Cambia el filtro de la pantalla actual. «Para ti» lo calcula la PC; el resto, el propio teléfono. */
@@ -665,6 +666,7 @@ const HACER = {
   parte: (b) => { const vista = b.getAttribute('aria-pressed') !== 'true'; cambiar('parte', { uid: b.dataset.u, parte: b.dataset.x, vista }); if (vista) preguntarVoto(b.dataset.u) },
   ep: (b) => {
     const uid = b.dataset.u, n = +b.dataset.x, i = datos.items.find((z) => z.uid === uid), p = parte(i, i.sigue)
+    if (i.estado === 'pausa' && n === i.ep + 1) cambiar('estado', { uid, estado: 'viendo' })   // vio uno más: lo retomó
     if (p.estado === 'emitida' && p.eps && n >= p.eps) { cambiar('parte', { uid, parte: p.id, vista: true }); avisar(`${p.nombre} terminada`); preguntarVoto(uid) } else cambiar('ep', { uid, n, parte: p.id })
   },
   voy: (b) => cambiar('ep', { uid: b.dataset.u, n: 0, parte: b.dataset.x }),
@@ -683,7 +685,7 @@ const HACER = {
     const r = recoDe(b.dataset.x)
     location.hash = `${vista().v}/reco:${r.ref}`
     if (r.donde === undefined && !r.sinDonde) r.buscando = true, pedir(`/api/donde?ref=${r.ref}`).then((d) => Object.assign(r, d), () => { r.sinDonde = true }).then(pintar)
-  }, 'reco-si': (b) => anotarReco(b.dataset.x, 'pendiente'), 'reco-visto': (b) => anotarReco(b.dataset.x, 'visto'), 'reco-medias': (b) => anotarReco(b.dataset.x, 'viendo'),
+  }, 'reco-si': (b) => anotarReco(b.dataset.x, 'pendiente'), 'reco-visto': (b) => anotarReco(b.dataset.x, 'visto'), 'reco-medias': (b) => anotarReco(b.dataset.x, 'pausa'),
   foto: (b) => { location.hash = `${vista().v}/foto:${b.dataset.x}` }, pasar: (b) => { pasar(+b.dataset.x); return false },
   'abrir-vas': (b) => abrirVas(b.dataset.u), 'vas-parte': (b) => { vas.parte = b.dataset.x; vas.n = '' },
   'guardar-vas': () => {

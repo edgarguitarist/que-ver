@@ -14,6 +14,8 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
   serie sin haber visto la película de antes. Lo que cambia estados vive en `nucleo.js` y lo usan pantalla y servidor.
   Sí entran las temporadas que son la misma serie con un número más (`continua`): de Attack on Titan solo se marcaba la
   primera (29-dic-2026). Para lo demás, la hoja de calificar pregunta hasta qué temporada.
+- **«A medias» (`pausa`) no es «Viendo»** (1-ene-2027: en «Sigue viendo» se le mezclaba lo que ve ahora con lo que dejó para otro día).
+  Decir el capítulo no lo devuelve a «Viendo» (`enPausa`); «Retomar» o sumar un capítulo, sí. «A medias» de Para ti guarda `pausa`.
 - **La portada de Hoy sugiere solo lo no empezado**; lo que se está viendo va en «Sigue viendo» (1-ene-2027: Black Clover salía
   arriba como si fuera nuevo). El recuento de sus filtros cuenta lo mismo.
 - **«Temporada N» solo si es la misma serie con un número más** (`nombrar`): Shippuden y Boruto van por su nombre, y la ficha

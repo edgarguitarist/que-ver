@@ -118,7 +118,7 @@ export function enQueVas(item, partes, vistas) {
   else if (!partes.length) estado = item.estado
   else if (alDiaEnEmision) estado = 'espera'
   else if (!sigue && salidas.length) estado = anunciada ? 'espera' : 'visto'
-  else if (algo || ep > 0 || item.estado === 'viendo' || item.estado === 'visto') estado = salidas.length ? 'viendo' : 'pendiente'
+  else if (algo || ep > 0 || ['viendo', 'pausa', 'visto'].includes(item.estado)) estado = !salidas.length ? 'pendiente' : item.estado === 'pausa' ? 'pausa' : 'viendo'
   else estado = 'pendiente'
 
   const minutos = faltan.reduce((t, p) => t + Math.max(0, (p.eps ?? p.emitidos ?? 0) - (p === sigue ? ep : 0)) * (p.min ?? 0), 0)
@@ -139,11 +139,14 @@ export function segunEp(partes, vistas, n, en) {
   return n > 0 && p?.estado === 'en_emision' && n >= (p.emitidos ?? Infinity) ? 'visto' : n > 0 ? 'viendo' : segunVistas(partes, vistas)
 }
 
+/** «A medias» es lo que dejó para después: decir en qué capítulo quedó no lo devuelve a «Viendo». */
+export const enPausa = (antes, despues) => (antes === 'pausa' && despues === 'viendo' ? 'pausa' : despues)
+
 /** Marca o desmarca una temporada o película. Si no es la que vas viendo, no pierdes el capítulo. */
 export function marcarParte(item, partes, vistas, parte, vista) {
   const vs = vistas.filter((v) => v !== parte).concat(vista ? parte : []), va = enQueVas(item, partes, vistas)
   const sigue = va.ep > 0 && va.sigue !== parte
-  return { vistas: vs, ep: sigue ? va.ep : 0, en: sigue ? va.sigue : null, estado: sigue ? segunEp(partes, vs, va.ep, va.sigue) : segunVistas(partes, vs) }
+  return { vistas: vs, ep: sigue ? va.ep : 0, en: sigue ? va.sigue : null, estado: enPausa(item.estado, sigue ? segunEp(partes, vs, va.ep, va.sigue) : segunVistas(partes, vs)) }
 }
 
 /**
@@ -241,7 +244,7 @@ export function cumple(x, q, mias = []) {
 /** Cuánto dice de tus gustos cada título. Anotarlo ya es interés; terminarlo, algo más; tu voto manda. */
 export function pesoGusto({ estrellas, estado }) {
   if (estrellas) return [-2.2, -1.2, 0.4, 1.5, 2.6][estrellas - 1]
-  return { visto: 0.6, espera: 0.8, viendo: 0.6, pendiente: 0.35, abandonado: -0.9 }[estado] ?? 0
+  return { visto: 0.6, espera: 0.8, viendo: 0.6, pausa: 0.3, pendiente: 0.35, abandonado: -0.9 }[estado] ?? 0
 }
 
 export function rasgos(f) {
