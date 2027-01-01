@@ -7,7 +7,7 @@ import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import * as F from './lib/fuentes.js'
 import { buscarNoticias, elegirNoticias, nombresBase, temporadaDe } from './lib/noticias.js'
-import { cumple, elegir, enQueVas, filtroLimpio, leerNota, loUltimo, marcarParte, nombrar, nombreEspanol, normal, perfil, pesoGusto, puntuar, reabrir, segunEp, vistoHasta } from './public/nucleo.js'
+import { cumple, elegir, enQueVas, filtroLimpio, leerNota, loUltimo, marcarParte, nombrar, nombreEspanol, normal, perfil, pesoGusto, porNombre, puntuar, reabrir, segunEp, vistoHasta } from './public/nucleo.js'
 
 const AQUI = import.meta.dirname
 const PUERTO = Number(process.env.PUERTO ?? 4330)
@@ -643,10 +643,17 @@ export const servidor = http.createServer(async (req, res) => {
       if (!donde.has(f.ref)) await mirarDonde(f)
       return responder(req, res, 200, enEspanol(f, donde.get(f.ref)) ?? { sinDonde: true })
     }
+    // La ficha de algo que todavía no está en la lista, para reconocerlo antes de anotarlo.
+    if (url.pathname === '/api/ficha') {
+      const ref = url.searchParams.get('ref'), tipo = url.searchParams.get('tipo')
+      if (!/^(a\d+|tt\d+)$/.test(ref ?? '')) return responder(req, res, 400, { error: 'Ref no válida' })
+      const f = await traerFicha(ref, TIPOS.has(tipo) ? tipo : null)
+      return responder(req, res, 200, { ...breve(f), partes: partesDe(ref) })
+    }
     if (url.pathname === '/api/buscar') {
       const t = texto(url.searchParams.get('q')), tipo = url.searchParams.get('tipo')
       const { lista } = await buscar(t, TIPOS.has(tipo) ? tipo : null)
-      return responder(req, res, 200, lista.filter((c) => c.p > 0.25 || c.primero).slice(0, 12).map(({ nombres, primero, votos, ...c }) => ({ ...c, tengo: fichas.has(c.ref) ? duenioDe(c.ref)?.uid ?? null : null })))
+      return responder(req, res, 200, lista.filter((c) => c.p > 0.25 || c.primero).slice(0, 12).map(({ nombres, primero, votos, ...c }) => ({ ...c, por: porNombre(t, { titulo: c.titulo, nombres }), tengo: fichas.has(c.ref) ? duenioDe(c.ref)?.uid ?? null : null })))
     }
     const archivo = path.join(PUBLICO, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname))
     if (!archivo.startsWith(PUBLICO + path.sep) || !fs.existsSync(archivo) || !fs.statSync(archivo).isFile()) return responder(req, res, 404, 'No existe', 'text/plain; charset=utf-8')

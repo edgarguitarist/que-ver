@@ -240,6 +240,8 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
 /* Anotar */
 .res { margin-top: 8px; }
 .res > button { width: 100%; display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 14px; align-items: center; text-align: left; padding: 10px 0; border-top: 1px solid var(--linea); }
+.res > [data-a=elegir] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.res .por { display: block; color: var(--texto); }
 .res > .pc { grid-template-columns: minmax(0, 1fr) auto; min-height: 60px; }
 .rotulo { color: var(--suave); font-size: 14px; margin: 16px 0 7px; }
 .ficha .tipos { max-width: none; }

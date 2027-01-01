@@ -345,7 +345,7 @@ function enQueQuede(i) {
 function abrirVas(uid, cual = null) { vas = { uid, parte: cual, n: datos.items.find((z) => z.uid === uid).ep || '' }; location.hash = `${vista().v}/vas:${encodeURIComponent(uid)}` }
 
 // Imágenes en grande: con las flechas, el teclado o deslizando se pasa de una a otra.
-const fichaDe = (x) => (x?.startsWith('reco:') ? recoDe(x.slice(5)) : datos.items.find((z) => z.uid === x)?.ficha)
+const fichaDe = (x) => (x === '+' ? mira?.ficha : x?.startsWith('reco:') ? recoDe(x.slice(5)) : datos.items.find((z) => z.uid === x)?.ficha)
 function verFoto(n) {
   const l = fotosDe(fichaDe(debajo) ?? {}), u = l[n]
   return !u ? '' : `<div class="foto">${imagen(enGrande(u), u)}${l.length > 1 ? `<button class="paso" data-a="pasar" data-x="-1" aria-label="Anterior">${ICONO.flecha}</button><button class="paso" data-a="pasar" data-x="1" aria-label="Siguiente">${ICONO.flecha}</button><span class="cuenta">${n + 1} de ${l.length}</span>` : ''}<button class="cerrar" data-a="volver" aria-label="Cerrar la imagen">${ICONO.cerrar}</button></div>`
@@ -499,9 +499,32 @@ const sello = (c) => { const e = comoLoTengo(c), n = e === 'visto' && mio(c).est
 function pintarResultados() {
   const r = document.getElementById('res'), p = document.getElementById('pista')
   if (!r) return
-  p.textContent = enLinea === false ? 'Sin conexión con tu PC: anótalo igual y se busca solo cuando vuelvas a casa.' : buscando ? 'Buscando…' : resultados?.length ? '¿Es alguno de estos?' : resultados && nuevo.nota.length > 2 ? 'No encontré nada parecido. Revisa el nombre, o anótalo y queda por identificar.' : ''
-  const h = (resultados ?? []).map((c, k) => `<button type="button" data-a="elegir" data-x="${k}"><span class="port">${imagen(c.portada)}</span><span><b>${esc(c.titulo)}</b><small>${esc([c.anio, c.tipo === 'anime' ? 'Anime' : TIPOS[c.tipo]?.replace(/s$/, ''), c.detalle].filter(Boolean).join(' · '))}</small></span>${nuevo.corrige ? '' : sello(c)}</button>`).join('')
+  p.textContent = enLinea === false ? 'Sin conexión con tu PC: anótalo igual y se busca solo cuando vuelvas a casa.' : buscando ? 'Buscando…' : resultados?.length ? `¿Es alguno de estos? ${nativo || matchMedia('(pointer: coarse)').matches ? 'Mantén presionado uno' : 'Haz clic derecho en uno'} para ver su ficha.` : resultados && nuevo.nota.length > 2 ? 'No encontré nada parecido. Revisa el nombre, o anótalo y queda por identificar.' : ''
+  const h = (resultados ?? []).map((c, k) => `<button type="button" data-a="elegir" data-x="${k}"><span class="port">${imagen(c.portada)}</span><span><b>${esc(c.titulo)}</b><small>${esc([c.anio, c.tipo === 'anime' ? 'Anime' : TIPOS[c.tipo]?.replace(/s$/, ''), c.detalle].filter(Boolean).join(' · '))}</small>${c.por ? `<small class="por">${esc(c.por)}</small>` : ''}</span>${nuevo.corrige ? '' : sello(c)}</button>`).join('')
   if (h !== r.previa) r.innerHTML = r.previa = h
+}
+// La ficha de un resultado, encima de Anotar: para reconocerlo antes de guardarlo. Al cerrarla, la búsqueda sigue como estaba.
+let mira = null
+function abrirResultado(k) {
+  const c = resultados?.[k]
+  if (!c || vista().x?.startsWith('ver:')) return
+  const m = (mira = { c, k, ficha: null })
+  location.hash = `${vista().v}/ver:${c.ref}`
+  const q = `ref=${encodeURIComponent(c.ref)}`
+  pedir(`/api/ficha?${q}&tipo=${c.tipo}`).then(async (x) => {
+    m.ficha = x
+    if (x.donde === undefined) { x.buscando = true; pintar(); Object.assign(x, await pedir(`/api/donde?${q}`).catch(() => ({ sinDonde: true })), { buscando: false }) }
+  }, () => { m.error = true }).then(pintar)
+}
+function verResultado() {
+  const { c, k, ficha: f, error } = mira, x = f ?? c, ps = f?.partes ?? [], e = comoLoTengo(c), u = unidad({ partes: ps }), n = temporadas({ partes: ps })
+  const datosDe = [x.anio, f ? (f.tipo === 'pelicula' ? f.min && duracion(f.min) : f.eps && `${cuantas(f.eps, 'cap', 'caps')}${f.min ? ` × ${f.min} min` : ''}`) : c.detalle, n > 1 && `${n} ${u}s`]
+  const boton = (v) => `<button class="boton${(e ?? nuevo.estado) === v ? ' si' : ''}" data-a="guardar-ver" data-x="${v}">${COMO[v]}</button>`
+  return `<div class="ficha"><button class="cerrar" data-a="volver" aria-label="Volver a los resultados">${ICONO.cerrar}</button><div class="cartel">${imagen(f ? enGrande(apaisada(f)) : c.portada, c.portada)}<div class="dentro"><h1>${esc(x.titulo)}</h1>${f ? nombresDe(f) : ''}<p>${[esc(datosDe.filter(Boolean).join(' · ')), f && nota(f)].filter(Boolean).join(' · ')}</p></div></div>
+    <section style="padding-top:12px">${e ? `<p class="suave" style="margin-bottom:10px">Ya lo tienes: ${COMO[e].toLowerCase()}.</p>` : ''}<div class="dos">${nuevo.corrige ? `<button class="boton si" data-a="elegir" data-x="${k}">Es este</button>` : e === 'extra' ? '' : ['pendiente', 'viendo', 'visto'].map(boton).join('')}${f ? trailer(f) : ''}</div></section>
+    ${f ? `${trata(f)}${ps.length > 1 ? `<section><h2>${u === 'parte' ? 'Partes' : 'Temporadas'}</h2><ul class="partes">${ps.map((p) => `<li><div><b>${esc(p.nombre)}</b><small>${esc([p.titulo && p.titulo !== f.titulo && p.titulo !== p.nombre && p.titulo, p.eps > 1 && `${p.eps} caps`, p.min && `${p.min} min`, p.estado !== 'por_estrenar' && p.estreno.texto].filter(Boolean).join(' · '))}</small></div>${p.estado === 'por_estrenar' ? etiqueta(p) : ''}</li>`).join('')}</ul></section>` : ''}${dondeVerlo(f)}
+      ${f.equipo?.length ? `<section><h2>${f.tipo === 'anime' ? 'Estudio' : 'Dirección y reparto'}</h2><p class="suave">${esc(f.equipo.join(', '))}</p></section>` : ''}<div style="height:30px"></div>`
+      : `<section style="padding-bottom:30px"><p class="suave" role="status">${error ? 'No pude traer su ficha. Prueba otra vez en un momento.' : 'Trayendo su ficha…'}</p></section>`}</div>`
 }
 let reloj = 0
 function buscarNuevo() {
@@ -518,7 +541,7 @@ function buscarNuevo() {
 
 // ---------- Pintar ----------
 const app = document.getElementById('app'), hoja = document.getElementById('hoja'), encimera = document.getElementById('encimera')
-const CAPA = /^(votar|vas|foto):/
+const CAPA = /^(votar|vas|foto|ver):/
 let previa = '', debajo = null
 function contenido(x) {
   const de = (k) => datos.items.find((z) => z.uid === x.slice(k)), i = x && datos.items.find((z) => z.uid === x)
@@ -529,6 +552,7 @@ function contenido(x) {
   if (x === '+') return hoja.dataset.x === '+' && hoja.previa ? hoja.previa : anotar()
   if (x.startsWith('estudio:')) return verEstudio(x.slice(8))
   if (x.startsWith('reco:')) { const r = recoDe(x.slice(5)); return r ? fichaReco(r) : '' }
+  if (x.startsWith('ver:')) return mira?.c.ref === x.slice(4) ? verResultado() : ''
   if (x.startsWith('foto:')) return verFoto(+x.slice(5))
   if (x.startsWith('votar:')) { const z = de(6); if (z && voto.uid !== z.uid) voto = { uid: z.uid, n: z.estrellas, texto: z.opinion ?? '', motivos: z.motivos ?? [] }; return z ? calificar(z) : '' }
   if (x.startsWith('vas:')) { const z = de(4); if (z && vas.uid !== z.uid) vas = { uid: z.uid, parte: null, n: '' }; return z ? enQueQuede(z) : '' }
@@ -560,7 +584,7 @@ function pintar() {
   const capa = CAPA.test(x), antes = debajo
   if (!capa) debajo = x
   const arriba = capa ? contenido(x) : '', base = contenido(debajo)
-  poner(hoja, base, debajo, debajo === 'filtros'); poner(encimera, arriba, capa ? x : null, true)
+  poner(hoja, base, debajo, debajo === 'filtros'); poner(encimera, arriba, capa ? x : null, !x?.startsWith('ver:'))
   document.documentElement.classList.toggle('quieta', !!(base || arriba))
   if (x && !(capa ? arriba : base) && cargado) history.replaceState(null, '', `#${v}`)
   if (debajo === '+') pintarResultados()
@@ -592,8 +616,8 @@ function anotarReco(ref, estado) {
   if (luego) { if (enHoja) history.replaceState(null, '', `#${vista().v}`); luego(uid) } else if (enHoja) history.back()
 }
 /** Tocar un resultado lo deja en el estado elegido arriba, tantas veces como haga falta y sin cerrar Anotar. */
-function ponerEstado(c) {
-  const e = nuevo.estado, i = mio(c), hoy = comoLoTengo(c)
+function ponerEstado(c, e = nuevo.estado) {
+  const i = mio(c), hoy = comoLoTengo(c)
   if (hoy === 'extra') return avisar(`Es un extra de «${titulo(i)}», que ya tienes`)
   if (i) c.tengo = i.uid
   if (!i) cambiar('agregar', { uid: (c.tengo = id()), nota: c.titulo, tipo: c.tipo, estado: e, ref: c.ref })
@@ -654,6 +678,7 @@ const HACER = {
     cambiar('identificar', { uid: nuevo.corrige, ref: c.ref, tipo: c.tipo })
     cerrar(); avisar(`Anotado: ${c.titulo}`)
   },
+  'guardar-ver': (b) => { history.replaceState(null, '', `#${vista().v}/+`); ponerEstado(mira.c, b.dataset.x) },
   'ver-reco': (b) => {
     const r = recoDe(b.dataset.x)
     location.hash = `${vista().v}/reco:${r.ref}`
@@ -678,6 +703,20 @@ const HACER = {
   'esta-pc': (b) => { const p = pcs[+b.dataset.x]; usarPc(p.url, p.id) },
 }
 const marcar = (b) => b.parentElement.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', c === b))
+// Clic derecho en la PC, o mantener presionado en el teléfono, sobre un resultado de Anotar: su ficha.
+let dedo = null, mantenido = false
+const soltar = () => { clearTimeout(dedo?.t); dedo = null }
+const resultadoEn = (e) => e.target.closest?.('#res [data-a=elegir]')
+document.addEventListener('contextmenu', (e) => { const b = resultadoEn(e); if (b) { e.preventDefault(); soltar(); mantenido = e.pointerType === 'touch'; abrirResultado(+b.dataset.x) } })
+document.addEventListener('pointerdown', (e) => {
+  mantenido = false; soltar()
+  const b = resultadoEn(e)
+  if (b && e.pointerType === 'touch') dedo = { x: e.clientX, y: e.clientY, t: setTimeout(() => { mantenido = true; soltar(); abrirResultado(+b.dataset.x) }, 500) }
+})
+document.addEventListener('pointermove', (e) => { if (dedo && Math.hypot(e.clientX - dedo.x, e.clientY - dedo.y) > 10) soltar() })
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, soltar)
+// Al levantar el dedo después de mantenerlo no se guarda nada.
+document.addEventListener('click', (e) => { if (mantenido) { mantenido = false; e.preventDefault(); e.stopImmediatePropagation() } }, true)
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-a]')
   if (!b || !HACER[b.dataset.a]) return

@@ -59,6 +59,12 @@ const mismaSaga = (a, b) => a.nombres.some((x) => b.nombres.some((y) => {
   return p.length >= 4 && q.startsWith(p)
 }))
 
+/** El nombre por el que salió un resultado, si no es el que se muestra: «Kamisama Hajimemashita» para Kamisama Kiss. */
+export function porNombre(texto, { titulo, nombres }) {
+  const { titulo: t } = leerNota(texto), [mejor] = nombres.map((n) => [parecido(t, n), n]).sort((a, b) => b[0] - a[0])
+  return mejor && normal(mejor[1]) !== normal(titulo) && mejor[0] > parecido(t, titulo) ? mejor[1] : null
+}
+
 // ---------- Estrenos ----------
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
 const ESTACION = {
