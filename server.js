@@ -1,11 +1,15 @@
 // Qué ver: inventario de animes, películas y series. Un solo usuario en su red local.
+import { createHash } from 'node:crypto'
 import http from 'node:http'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { spawn } from 'node:child_process'
+import { pipeline } from 'node:stream/promises'
 import { DatabaseSync } from 'node:sqlite'
 import * as F from './lib/fuentes.js'
+import * as V from './lib/videos.js'
 import { buscarNoticias, elegirNoticias, nombresBase, temporadaDe } from './lib/noticias.js'
 import { cumple, elegir, enPausa, enQueVas, filtroLimpio, leerNota, loUltimo, marcarParte, nombrar, nombreEspanol, normal, perfil, pesoGusto, porNombre, puntuar, reabrir, segunEp, vistoHasta } from './public/nucleo.js'
 
@@ -14,6 +18,8 @@ const PUERTO = Number(process.env.PUERTO ?? 4330)
 const DATOS = process.env.DATOS ?? path.join(AQUI, 'datos')
 const DIA = 864e5
 fs.mkdirSync(DATOS, { recursive: true })
+// Lo propio de cada PC (dónde están los videos, con qué traducir) no va en el código.
+if (fs.existsSync(path.join(DATOS, '.env'))) process.loadEnvFile(path.join(DATOS, '.env'))
 
 const db = new DatabaseSync(path.join(DATOS, 'que-ver.db'))
 db.exec(`
@@ -31,6 +37,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS historial (n INTEGER PRIMARY KEY, uid TEXT NOT NULL, al INTEGER NOT NULL, cambio TEXT NOT NULL, antes TEXT);
   CREATE INDEX IF NOT EXISTS historial_uid ON historial (uid, al);
   CREATE TABLE IF NOT EXISTS fusiones (de TEXT PRIMARY KEY, a TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS videos (id TEXT PRIMARY KEY, firma TEXT NOT NULL, datos TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT NOT NULL);
 `)
 // Hasta la 1.0 el voto era -1, 1 o 2; ahora son estrellas de 1 a 5.
@@ -179,6 +186,98 @@ async function revisarNoticias() {
     sql('INSERT INTO noticias VALUES (?,?,?) ON CONFLICT DO UPDATE SET datos = excluded.datos, al = excluded.al').run(p.id, JSON.stringify(l), Date.now())
     await new Promise((r) => setTimeout(r, 3000))
   }
+}
+
+// ---------- Los videos de la PC ----------
+const CARPETA = process.env.CARPETA_ANIME, TRADUCTOR = process.env.TRADUCTOR?.match(/"[^"]+"|\S+/g)?.map((x) => x.replace(/"/g, ''))
+const SUBS = path.join(DATOS, 'subs')
+let videos = new Map(), mirandoVideos = null, preparando = null
+const guardarVideo = (x) => sql('INSERT INTO videos VALUES (?,?,?) ON CONFLICT DO UPDATE SET firma = excluded.firma, datos = excluded.datos').run(x.id, x.firma, JSON.stringify({ cab: x.cab, sub: x.sub }))
+const revisarVideos = () => CARPETA && (mirandoVideos ??= (async () => {
+  const m = new Map()
+  if (!videos.size) videos = m   // la primera vez, con el disco ocupado, tarda: se ve lo que ya se revisó
+  for (const x of await V.recorrer(CARPETA)) {
+    x.id = createHash('sha1').update(path.relative(CARPETA, x.ruta)).digest('hex').slice(0, 12); x.firma = `${x.tam}:${x.mtime}`
+    const g = sql('SELECT datos FROM videos WHERE id = ? AND firma = ?').get(x.id, x.firma)
+    if (g) Object.assign(x, JSON.parse(g.datos), { listo: true })
+    else if (await V.completo(x).catch(() => false)) { x.cab = /\.(mkv|webm)$/i.test(x.ruta) ? await V.pistasMkv(x.ruta) : null; x.listo = true; guardarVideo(x) }
+    m.set(x.id, x)
+  }
+  videos = m
+  prepararSubs()
+})().catch((e) => console.error('videos', e.message)).finally(() => { mirandoVideos = null }))
+/** Corre un programa sin ventana y con poca prioridad: la PC puede estar en uso. */
+const correr = (programa, args) => new Promise((ok, mal) => {
+  const p = spawn(programa, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }), sale = []
+  let error = ''
+  p.stdout.on('data', (b) => sale.push(b)); p.stderr.on('data', (b) => { error = (error + b).slice(-500) })
+  p.on('error', mal); p.on('spawn', () => { try { os.setPriority(p.pid, os.constants.priority.PRIORITY_LOW) } catch { /* ya terminó */ } })
+  p.on('close', (c) => (c ? mal(new Error(`${path.basename(programa)}: ${error.trim() || c}`)) : ok(Buffer.concat(sale).toString('utf8'))))
+})
+/**
+ * Deja listos los subtítulos de cada video, de a uno: los españoles que ya trae, o los ingleses traducidos. `sub`: 'es', 'auto'
+ * (traducido aquí), 'en' (no hay con qué traducir), 'no' o '' (no hacen falta).
+ */
+const prepararSubs = () => (preparando ??= (async () => {
+  const fallo = new Set()
+  for (let x; (x = [...videos.values()].find((v) => v.listo && v.sub === undefined && !fallo.has(v.id)));) {
+    try {
+      const s = V.subtituloDe(x.cab)
+      if (await V.alLado(x.ruta)) x.sub = 'es'
+      // Con audio en español no hace falta traducir; y de un MP4 no se sabe si los lleva pegados a la imagen.
+      else if (!x.cab || (!s?.es && V.audiosDe(x.cab).some(V.esEspanol))) x.sub = ''
+      else if (!s) x.sub = 'no'
+      else {
+        fs.mkdirSync(SUBS, { recursive: true })
+        let l = V.leerSubtitulo(await correr('ffmpeg', ['-v', 'error', '-nostdin', '-i', x.ruta, '-map', `0:s:${s.n}`, '-f', 'ass', 'pipe:1']))
+        x.sub = !l.length ? 'no' : s.es ? 'es' : 'en'
+        if (x.sub === 'en' && TRADUCTOR) {
+          const de = path.join(SUBS, `${x.id}.en.srt`), a = path.join(SUBS, `${x.id}.es.srt`)
+          // La marca de «va arriba» confunde al traductor: se quita y se repone por la hora.
+          const arriba = new Set(l.filter((c) => c.arriba).map((c) => `${c.de}|${c.a}`))
+          fs.writeFileSync(de, V.aSrt(l.map((c) => ({ ...c, arriba: false })))); fs.rmSync(a, { force: true })
+          try {
+            await correr(TRADUCTOR[0], [...TRADUCTOR.slice(1), de, '--salida', a])
+            l = V.leerSubtitulo(fs.readFileSync(a, 'utf8')).map((c) => ({ ...c, arriba: arriba.has(`${c.de}|${c.a}`) })); x.sub = 'auto'
+            // También al lado del video, para verlo con otro reproductor. Nunca encima de uno que ya exista.
+            try { fs.writeFileSync(x.ruta.replace(/\.[^.]+$/, '.es.srt'), V.aSrt(l), { flag: 'wx' }) } catch (e) { console.error('subtítulos', e.message) }
+          } finally { fs.rmSync(de, { force: true }); fs.rmSync(a, { force: true }) }
+        }
+        if (l.length) fs.writeFileSync(path.join(SUBS, `${x.id}.vtt`), V.aVtt(l))
+      }
+      guardarVideo(x)
+    } catch (e) { console.error('subtítulos', path.basename(x.ruta), e.message); delete x.sub; fallo.add(x.id) }   // se reintenta en la próxima pasada
+  }
+})().finally(() => { preparando = null }))
+async function paraReproducir(x) {
+  const lado = await V.alLado(x.ruta).catch(() => null), vtt = path.join(SUBS, `${x.id}.vtt`), as = V.audiosDe(x.cab)
+  return {
+    sub: x.sub ?? null, vtt: lado ? V.aVtt(V.leerSubtitulo(fs.readFileSync(lado, 'utf8'))) : fs.existsSync(vtt) ? fs.readFileSync(vtt, 'utf8') : null,
+    audio: V.audioPreferido(as), audios: as.map((a) => ({ idioma: a.idioma, nombre: a.nombre, suena: !/^A_(E?AC3|DTS|TRUEHD)/.test(a.codec) })),
+  }
+}
+async function mandarVideo(req, res, x, audio) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
+  let a = m?.[1] ? +m[1] : m?.[2] ? Math.max(0, x.tam - m[2]) : 0
+  const b = m?.[1] && m[2] ? Math.min(+m[2], x.tam - 1) : x.tam - 1
+  if (a > b) return res.writeHead(416, { 'content-range': `bytes */${x.tam}` }).end()
+  const as = V.audiosDe(x.cab), cab = as.length > 1 ? await V.cabeceraCon(x.ruta, x.cab, as[audio] ? audio : V.audioPreferido(as)) : null
+  res.writeHead(m ? 206 : 200, { 'content-type': /\.mkv$/i.test(x.ruta) ? 'video/x-matroska' : /\.webm$/i.test(x.ruta) ? 'video/webm' : 'video/mp4', 'accept-ranges': 'bytes', 'cache-control': 'no-store', 'content-length': b - a + 1, ...(m && { 'content-range': `bytes ${a}-${b}/${x.tam}` }) })
+  if (cab && a < cab.length) { res.write(cab.subarray(a, Math.min(b + 1, cab.length))); a = cab.length }
+  if (a > b) return res.end()
+  await pipeline(fs.createReadStream(x.ruta, { start: a, end: b, highWaterMark: 1 << 20 }), res).catch(() => {})   // al adelantar o cerrar, el navegador corta
+}
+/** Reparte los archivos entre los títulos de la lista. Los que no se reconocen quedan en `sueltos`, para preguntar. */
+function repartirVideos(items) {
+  const por = new Map(), sueltos = []
+  for (const [titulo, l] of Map.groupBy(videos.values(), (x) => x.titulo)) {
+    const alias = sql('SELECT ref FROM alias WHERE texto = ?').get(normal(titulo))?.ref, i = V.duenio(titulo, items, alias)
+    if (!i) { sueltos.push({ titulo, caps: l.length }); continue }
+    const suyos = por.get(i.uid) ?? por.set(i.uid, new Map()).get(i.uid)
+    for (const x of l) { const { parte, n } = V.enParte(x, i, alias), k = `${parte}:${n}`; if (!suyos.get(k)?.listo) suyos.set(k, { v: x.id, parte, n, listo: !!x.listo, sub: x.sub ?? null, al: x.mtime }) }
+  }
+  for (const i of items) if (por.has(i.uid)) i.videos = [...por.get(i.uid).values()].sort((a, b) => a.n - b.n)
+  return sueltos
 }
 
 // ---------- Identificar lo que se anota ----------
@@ -389,6 +488,10 @@ const OPS = {
     if (!Array.isArray(lista) || lista.length > 60) throw new Error('Lista no válida')
     ponerAjuste('plataformas', JSON.stringify([...new Set(lista.map((x) => texto(x, 60)))]))
   },
+  carpeta({ nombre, ref, tipo }) {
+    if (!/^(a\d+|tt\d+)$/.test(ref)) throw new Error('Ref no válida')
+    sql('INSERT INTO alias VALUES (?,?,?) ON CONFLICT DO UPDATE SET ref = excluded.ref, tipo = excluded.tipo').run(normal(texto(nombre)), ref, TIPOS.has(tipo) ? tipo : 'anime')
+  },
   descartar({ ref }) { sql('INSERT OR IGNORE INTO descartes VALUES (?,?)').run(texto(ref, 20), Date.now()) },
 }
 /**
@@ -410,7 +513,7 @@ async function aplicar(cambios, ahora) {
         // Si ya se juntó con otro título, o después se eligió otra ficha, esto llega tarde.
         if (era === c.uid && !filasDe(c.uid).some((h) => h.cambio.op === 'identificar' && h.al > al)) { const it = await asignar(c.uid, c.ref, c.tipo); if (it) apuntar(it.uid, al, { op: 'identificar', uid: it.uid, ref: c.ref }) }
       } else if (c.op === 'plataformas') { if (al >= (+ajuste('plataformasAl') || 0)) { OPS.plataformas(c); ponerAjuste('plataformasAl', al) } }
-      else if (c.op === 'descartar') OPS.descartar(c)
+      else if (c.op === 'descartar' || c.op === 'carpeta') OPS[c.op](c)
       else if (Object.hasOwn(OPS, c.op)) {
         if (c.op !== 'agregar' && !item(c.uid)) {
           // Quitado: el cambio entra en su historial, y solo lo trae de vuelta si es posterior. Si se volvió a anotar, va para ese.
@@ -455,7 +558,8 @@ function estadoCompleto() {
   })
   const p = perfilActual(items)
   for (const i of items) if (i.ficha) { const r = puntuar(i.ficha, p[mundo(i.ficha)]); i.afin = +r.puntos.toFixed(2); i.porque = r.porque }
-  return { ahora: Date.now(), revisado: +ajuste('revisado') || null, mias: JSON.parse(ajuste('plataformas') ?? '[]'), pais: F.PAIS, items }
+  const sueltos = repartirVideos(items)
+  return { ahora: Date.now(), sueltos, revisado: +ajuste('revisado') || null, mias: JSON.parse(ajuste('plataformas') ?? '[]'), pais: F.PAIS, items }
 }
 let fondoCache = null
 const catalogo = () => (fondoCache ??= sql('SELECT datos FROM catalogo').all().map((r) => JSON.parse(r.datos)))
@@ -643,6 +747,11 @@ export const servidor = http.createServer(async (req, res) => {
       if (!donde.has(f.ref)) await mirarDonde(f)
       return responder(req, res, 200, enEspanol(f, donde.get(f.ref)) ?? { sinDonde: true })
     }
+    if (url.pathname === '/api/video' || url.pathname === '/api/reproducir') {
+      const x = videos.get(url.searchParams.get('v'))
+      if (!x?.listo) return responder(req, res, 404, { error: 'Ese video no está' })
+      return url.pathname === '/api/video' ? await mandarVideo(req, res, x, Number(url.searchParams.get('audio') ?? -1)) : responder(req, res, 200, await paraReproducir(x))
+    }
     // La ficha de algo que todavía no está en la lista, para reconocerlo antes de anotarlo.
     if (url.pathname === '/api/ficha') {
       const ref = url.searchParams.get('ref'), tipo = url.searchParams.get('tipo')
@@ -663,10 +772,12 @@ export const servidor = http.createServer(async (req, res) => {
     if (!res.headersSent) responder(req, res, e.codigo ?? (e instanceof SyntaxError || /no válid/.test(e.message) ? 400 : 502), { error: e.message })
   }
 })
-export { aplicar, db, paraTi, pistasDe, revisar, identificarPendientes, estadoCompleto, buscar, asignar }
+export { aplicar, db, paraTi, pistasDe, revisar, revisarVideos, identificarPendientes, estadoCompleto, buscar, asignar }
 
 if (process.argv[1] === import.meta.filename || process.env.pm_id !== undefined) {
   servidor.listen(PUERTO, () => console.log(`Qué ver en http://localhost:${PUERTO}`))
   revisar()
   setInterval(revisar, 36e5)
+  revisarVideos()
+  setInterval(revisarVideos, 12e4)
 }

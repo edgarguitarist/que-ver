@@ -54,7 +54,20 @@ dirección a mano, que hace falta con otro puerto o si la red separa los equipos
 
 **Que quede siempre encendido** (opcional), con [PM2](https://pm2.keymetrics.io): `pm2 start ecosystem.config.cjs`.
 
-**Es para una red de casa**: no tiene usuarios ni contraseña, y cualquiera en tu wifi puede ver y cambiar la lista. No
+**Ver los videos que tienes en la PC** (opcional). Crea `datos/.env` y reinicia:
+
+```
+CARPETA_ANIME=D:/Anime
+TRADUCTOR='"C:/ruta/python.exe" "C:/ruta/traducir.py"'
+```
+
+Los capítulos de esa carpeta aparecen en la ficha de cada título y en «En tu PC», y al terminarlos se marcan solos. Se
+mira cada dos minutos, también en subcarpetas; lo que se está bajando espera a estar completo. Los videos se envían tal
+cual, sin convertir: los HEVC dependen de que el aparato los abra. Para los subtítulos que vienen dentro de un MKV hace
+falta [ffmpeg](https://ffmpeg.org). Con `TRADUCTOR`, los que solo están en inglés se traducen y quedan al lado del video
+como `.es.srt`; es cualquier programa que acepte `entrada.srt --salida salida.srt`. También vale poner ahí tu propio `.srt`.
+
+**Es para una red de casa**: no tiene usuarios ni contraseña, y cualquiera en tu wifi puede ver y cambiar la lista, y ver los videos de esa carpeta. No
 abras el puerto a internet.
 
 Para las pruebas: `npm test`.

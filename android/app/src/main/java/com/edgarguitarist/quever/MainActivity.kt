@@ -118,6 +118,17 @@ class MainActivity : Activity() {
             if (json != "[]") programarEnvio(applicationContext)
         }
 
+        /** Primero comprueba que en esa dirección siga estando tu PC (o la encuentra de nuevo). */
+        @JavascriptInterface
+        fun ver(video: String) = hilos.execute {
+            if (!video.matches(Regex("[0-9a-f]{12}"))) return@execute
+            val hay = pedir(this@MainActivity, "GET", "/api/hola", "", buscar = true).first == 200
+            runOnUiThread {
+                if (hay) startActivity(Intent(this@MainActivity, Cine::class.java).putExtra("video", video))
+                else Toast.makeText(this@MainActivity, "Sin conexión con tu PC", Toast.LENGTH_SHORT).show()
+            }
+        }
+
         @JavascriptInterface fun servidor() = servidor(this@MainActivity) ?: ""
 
         @JavascriptInterface

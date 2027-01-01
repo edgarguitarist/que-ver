@@ -70,6 +70,17 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
 - Filtro: `cumple` en `public/nucleo.js` vale para la web, la app y el servidor. Lo que no tiene el dato por el que se
   filtra no pasa. Mientras se arrastra una barra no se repinta la hoja, porque se cortaría el gesto.
 
+## Videos de la PC («En tu PC», pedido el 1-ene-2027)
+
+- `lib/videos.js` lee `CARPETA_ANIME` (en `datos/.env`, que no se versiona). **Los videos no se tocan ni se convierten**: los torrents
+  siguen compartiéndose. El navegador no deja elegir pista de audio, así que al enviar un MKV se cambia en la cabecera el tipo de las
+  demás pistas (`cabeceraCon`) y solo queda la elegida. Si un nombre de archivo se lee mal, añadirlo a `lib/videos.test.js`.
+- Un torrent a medias ocupa su tamaño completo: `completo` busca trozos de ceros.
+- **En la app el reproductor es otra pantalla** (`Cine.kt`), servida por la PC: desde la página segura de la app Android bloquea el video
+  sin cifrar, también con el contenido mixto permitido (comprobado en WebView 113). Ahí no hay puente nativo.
+- El reproductor se pinta una sola vez (`REPRODUCTOR`): todo lo demás se cambia por dentro, o se cortaría el video.
+- Los subtítulos en español se traducen aquí del inglés y dicen que son traducidos. No bajarlos de índices de copias.
+
 ## Servidor
 
 PM2, proceso `que-ver`, puerto 4330. Tras tocar `server.js`, `lib/` o `public/nucleo.js`: `pm2 restart que-ver`.
