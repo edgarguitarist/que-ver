@@ -156,6 +156,23 @@ function continua(de, p) {
   const base = normal(de.titulo ?? '').replace(/[^a-z0-9]+$/, ''), t = normal(p.titulo ?? '')
   return !!base && t.startsWith(base) && /^[^a-z0-9]*($|[ :-]+((the )?(final|last) )?(season|part|cour|chapters?|s?\d+(st|nd|rd|th)?\b|[ivx]+\b))/.test(t.slice(base.length))
 }
+/**
+ * Cómo se llama cada temporada de una saga. «Temporada 2» solo si es la misma serie con un número más; Naruto Shippuden y
+ * Boruto van por su nombre, y entonces también la primera.
+ */
+export function nombrar(partes) {
+  const ts = partes.filter(temporada), propias = new Set()
+  for (const p of ts.slice(1)) {
+    const deOtra = [...propias].some((q) => continua(q, p))
+    // Las anunciadas llegan a veces con el nombre en japonés, pero dicen qué temporada son.
+    if (deOtra || !(continua(ts[0], p) || /\b(\d+(st|nd|rd|th) season|(second|third|fourth) season|season \d+)\b/i.test(p.titulo))) propias.add(p)
+  }
+  if (propias.has(ts[1])) propias.add(ts[0])
+  return partes.map((p) => {
+    const n = ts.indexOf(p) + 1
+    return n ? { ...p, n, nombre: propias.has(p) ? p.titulo : `Temporada ${n}` } : { ...p, nombre: { MOVIE: 'Película', SPECIAL: 'Especial', OVA: 'OVA' }[p.formato] }
+  })
+}
 /** Al decir hasta qué temporada se vio: qué temporadas hay que marcar o desmarcar. Las películas no se tocan. */
 export function marcasHasta(partes, vistas, hasta) {
   const ts = partes.filter((p) => p.estado === 'emitida' && temporada(p)), n = ts.findIndex((p) => p.id === hasta)

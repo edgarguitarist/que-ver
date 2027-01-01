@@ -7,7 +7,7 @@ import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import * as F from './lib/fuentes.js'
 import { buscarNoticias, elegirNoticias, nombresBase, temporadaDe } from './lib/noticias.js'
-import { cumple, elegir, enQueVas, filtroLimpio, leerNota, marcarParte, nombreEspanol, normal, perfil, pesoGusto, puntuar, reabrir, segunEp, vistoHasta } from './public/nucleo.js'
+import { cumple, elegir, enQueVas, filtroLimpio, leerNota, marcarParte, nombrar, nombreEspanol, normal, perfil, pesoGusto, puntuar, reabrir, segunEp, vistoHasta } from './public/nucleo.js'
 
 const AQUI = import.meta.dirname
 const PUERTO = Number(process.env.PUERTO ?? 4330)
@@ -85,13 +85,11 @@ function partesDe(ref) {
   if (f.partes) return f.partes.map((p) => (p.estado === 'por_estrenar' ? { ...p, anuncio: { trailer: null, oficial: [], noticias: noticias.get(p.id) ?? null } } : p))
   const lista = saga(ref).refs.map((r) => fichas.get(r)).filter((x) => x?.titulo && x.estado !== 'cancelada' && (x.ref === ref || DE_SAGA.has(x.formato) || (x.formato === 'SPECIAL' && x.min >= 40)))
     .sort((a, b) => a.estreno.orden - b.estreno.orden)
-  let n = 0
-  return lista.map((x) => ({
+  return nombrar(lista.map((x) => ({
     // Entre una revisión y otra, la hora del próximo capítulo ya dice si salió.
     id: x.ref, titulo: x.titulo, eps: x.eps, emitidos: x.proximo && x.proximo.en <= Date.now() ? x.proximo.n : x.emitidos ?? x.eps, min: x.min, estado: x.estado, estreno: x.estreno, proximo: x.proximo, formato: x.formato, portada: x.portada,
     ...(x.estado === 'por_estrenar' && { anuncio: { trailer: x.trailer, oficial: x.oficial ?? [], noticias: noticias.get(x.ref) ?? null } }),
-    nombre: x.formato === 'MOVIE' ? 'Película' : x.formato === 'SPECIAL' ? 'Especial' : x.formato === 'OVA' ? 'OVA' : `Temporada ${++n}`,
-  }))
+  })))
 }
 
 // ---------- Dónde verlo ----------

@@ -14,6 +14,10 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
   serie sin haber visto la película de antes. Lo que cambia estados vive en `nucleo.js` y lo usan pantalla y servidor.
   Sí entran las temporadas que son la misma serie con un número más (`continua`): de Attack on Titan solo se marcaba la
   primera (29-dic-2026). Para lo demás, la hoja de calificar pregunta hasta qué temporada.
+- **La portada de Hoy sugiere solo lo no empezado**; lo que se está viendo va en «Sigue viendo» (1-ene-2027: Black Clover salía
+  arriba como si fuera nuevo). El recuento de sus filtros cuenta lo mismo.
+- **«Temporada N» solo si es la misma serie con un número más** (`nombrar`): Shippuden y Boruto van por su nombre, y la ficha
+  habla de «partes». La saga sigue en un solo título. Para contar temporadas, `temporada(p)`, nunca el texto del nombre.
 - En Anotar solo se guarda al tocar un título o el botón de abajo. Todo botón dentro de un formulario lleva `type="button"`.
   **No se cierra al guardar**: Edgar anota varios seguidos. Volver a tocar un título lo cambia al estado elegido, y las
   etiquetas de los resultados dicen lo mismo que los botones (`COMO`).
