@@ -27,6 +27,14 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
   repinta ni se cierra. El hueco de la barra de desplazamiento queda reservado para que la lista no salte al abrirlas.
 - La web y la app mandan la misma cola de operaciones a `/api/sync`. Cada una lleva un `id`; repetirla no hace nada.
   La pantalla las aplica al instante (`LOCAL` en `app.js`) y la respuesta del servidor manda: si cambia una, cambiar la otra.
+- **Entre la PC y el celular gana el cambio que se hizo más tarde, no el que llega más tarde** (pedido el 1-ene-2027). Cada
+  operación lleva su hora (`al`) y la tabla `historial` guarda cómo estaba el título antes de cada una: si llega una atrasada se
+  vuelve a ese punto y se repiten las posteriores. Un título anotado en los dos se junta en uno con los cambios de ambos en orden
+  (`asignar`), lo quitado solo vuelve si se tocó después, y anotar de nuevo como «quiero verlo» no borra lo visto. Todo cambio
+  de un título pasa por `anotarCambio`; una operación nueva debe poder repetirse. Casos en `lib/sync.test.js`.
+- **«Para ti» aprende de todo**: notas, estados, «Paso» (un poco en contra) y los motivos de una nota baja (`motivos`). Si dice qué
+  no le gustó, pesa en contra solo eso; la trama no dice nada de otros títulos. Los motivos son opcionales: no quiere más pasos.
+  Lo que la gente recomienda a partir de lo recién anotado entra como candidato al momento (`ampliarCatalogo`).
 - «Dónde verlo» es la API interna de JustWatch para Ecuador. Solo devuelve lo disponible en el país, así que «sin
   resultado» casi siempre significa que no está. **Consultarla despacio**: el 26-dic-2026 respondió 403 tras unas 700
   consultas seguidas; ante un rechazo se pausa dos días, no se intenta esquivar. `mismaObra` impide tomar la plataforma de otra obra: el id de IMDb en

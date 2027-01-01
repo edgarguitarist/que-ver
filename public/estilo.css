@@ -188,12 +188,17 @@ dialog.baja { background: none; }
 .nums button { min-width: 46px; min-height: 46px; padding: 0 12px; border-radius: 12px; background: var(--caja2); font-weight: 700; font-size: 16px; }
 .nums [aria-pressed=true] { background: var(--tinta); color: var(--fondo); }
 .palabra { font-weight: 700; font-size: 17px; min-height: 25px; }
+.pegas { margin: 12px 0 4px; }
+.pegas > b { font-size: 15px; }
+.pegas > b small { color: var(--suave); font-weight: 500; font-size: 14px; margin-left: 4px; }
+.pegas > div { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px; margin-top: 4px; }
 .calificar label { display: block; text-align: left; color: var(--suave); font-size: 14px; margin: 14px 0 14px; }
 .calificar .campo { background: #0c0d10; color: var(--tinta); }
 .calificar textarea { display: block; width: 100%; min-height: 76px; margin-top: 6px; padding: 12px 14px; border: 0; border-radius: 14px; background: #0c0d10; color: var(--tinta); font-size: 16px; line-height: 1.4; resize: vertical; }
 
 /* Filtros */
-.sube { max-height: 92svh; overflow: auto; overscroll-behavior: contain; }
+/* Sin `overscroll-behavior`: con la foto encima, la que se desplaza es la ventana, y la rueda sobre la hoja no le llegaba (38 temporadas de Los Simpson). */
+.sube { max-height: 92svh; overflow: auto; }
 .filtro { padding-bottom: 0; }
 .filtro section { padding: 22px 0 0; }
 .filtro h2 { margin: 0; font-size: 17px; }

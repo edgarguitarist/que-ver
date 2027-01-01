@@ -1,4 +1,4 @@
-import { anteriores, coincide, cumple, enQueVas, filtroLimpio, marcarParte, marcasHasta, normal, reabrir, segunEp, temporada, vistoHasta } from './nucleo.js'
+import { anteriores, coincide, cumple, enQueVas, filtroLimpio, marcarParte, marcasHasta, motivosDe, normal, reabrir, segunEp, temporada, vistoHasta } from './nucleo.js'
 
 // ---------- Conexión: fetch en la web; en la app de Android, el puente nativo (sin límites de red local) ----------
 const nativo = window.Nativo
@@ -35,7 +35,7 @@ const LOCAL = {
   },
   parte: (c, i) => { const { vistas, ...base } = marcarParte(i.base, i.partes, i.vistas, c.parte, c.vista); i.vistas = vistas; i.base = base },
   ep: (c, i) => { i.base = { estado: c.n ? segunEp(i.partes, i.vistas, c.n, c.parte) : 'viendo', ep: c.n, en: c.parte } },
-  calificar: (c, i) => { i.estrellas = c.estrellas; i.opinion = c.opinion || null },
+  calificar: (c, i) => { i.estrellas = c.estrellas; i.opinion = c.opinion || null; i.motivos = c.motivos ?? [] },
   borrar: (c) => { datos.items = datos.items.filter((i) => i.uid !== c.uid) },
   identificar: (c, i) => { i.candidatos = null; i.buscado = false },
   renombrar: (c, i) => { i.nota = c.nota; i.candidatos = null; i.buscado = false },
@@ -49,7 +49,7 @@ function aplicarLocal(c) {
   if (i) { i.cambiado = Date.now(); recalcular(i) }
 }
 function cambiar(op, x = {}) {
-  const c = { op, id: id(), ...x }
+  const c = { op, id: id(), al: Date.now(), ...x }   // `al`: entre la PC y el celular gana lo que se hizo más tarde
   aplicarLocal(c)
   delete c.ficha
   cola.push(c); guardarCola(); guardar('datos', datos)
@@ -63,7 +63,7 @@ async function sincronizar() {
   let van = []
   try {
     van = [...cola]
-    const r = van.length ? await pedir('/api/sync', { cambios: van }) : await pedir('/api/estado')
+    const r = van.length ? await pedir('/api/sync', { cambios: van, ahora: Date.now() }) : await pedir('/api/estado')
     // Un «identificar» que falló por red se guarda; los demás errores no se arreglan repitiendo.
     const repetir = new Set((r.errores ?? []).filter((e) => e.reintentar).map((e) => e.id))
     for (const e of r.errores ?? []) avisar(e.error)
@@ -274,7 +274,7 @@ function ficha(i) {
       ${situacion(i) ? `<p style="margin-top:12px">${esc(situacion(i))}</p>` : ''}
       ${i.estado === 'viendo' && i.partes.some(porCapitulos) ? `<button class="boton lleno" style="margin-top:12px" data-a="abrir-vas" ${u}>Decir en qué me quedé</button>` : ''}
       <div class="voto"><div><small>Tu calificación</small>${estrellasDe(i.estrellas, i.uid, 'votar')}</div>${x.nota ? `<div class="publico"><small>${i.tipo === 'anime' ? 'AniList' : 'IMDb'}</small><b aria-label="${decimal(x.nota)} de 5">${decimal(x.nota)}</b><span class="medias" aria-hidden="true">${ICONO.estrella.repeat(5)}<span style="width:${Math.round(x.nota / 10) * 10}%">${ICONO.estrella.repeat(5)}</span></span></div>` : ''}</div>
-      ${i.opinion ? `<p class="opinion">«${esc(i.opinion)}»</p>` : ''}</section>
+      ${i.opinion ? `<p class="opinion">«${esc(i.opinion)}»</p>` : ''}${i.motivos?.length ? `<p class="suave" style="margin-top:10px">No te gustó: ${esc(motivosDe(x).filter(([m]) => i.motivos.includes(m)).map(([m, t]) => (/^(trama|d:)/.test(m) ? t.toLowerCase() : t)).join(', '))}.</p>` : ''}</section>
     ${alDia ? anuncios(i) : ''}${trata(x)}
     ${peli ? '' : `<section><div class="datos">${[[temporadas(i), unidad(i) + (temporadas(i) === 1 ? '' : 's')], [caps, caps === 1 ? 'capítulo' : 'capítulos'], [x.min && `${x.min} min`, 'por capítulo'], [total && duracion(total), 'en total'], [i.minutos && i.minutos !== total && duracion(i.minutos), 'te falta']].filter(([v]) => v).map(([v, t]) => `<div><b>${esc(v)}</b>${t}</div>`).join('')}</div></section>`}
     ${dondeVerlo(x)}
@@ -293,15 +293,18 @@ const fichaReco = (r) => `<div class="ficha">${cartel(r, `${nombresDe(r)}<p>${[r
   ${trata(r)}${dondeVerlo(r)}${equipoDe(r)}<div style="height:30px"></div></div>`
 
 // Calificar: sale al terminar o dropear algo, y también al tocar las estrellas de la ficha.
-let voto = { uid: null, n: null, texto: '' }
+let voto = { uid: null, n: null, texto: '', motivos: [] }
+const conPegas = (i) => (voto.n ? voto.n <= 3 : i.estado === 'abandonado')
+/** Con nota baja, qué fue. Es opcional: afina «Para ti» sin castigar todo lo que se le parezca. */
+const queNo = (i) => (!i.ficha || !conPegas(i) ? '' : `<div class="pegas" role="group" aria-label="Qué no te gustó"><b>¿Qué no te gustó? <small>Opcional</small></b><div>${motivosDe(i.ficha).map(([m, t]) => `<button type="button" class="opc" data-a="motivo" data-x="${esc(m)}" aria-pressed="${voto.motivos.includes(m)}"><i aria-hidden="true">${voto.motivos.includes(m) ? ICONO.tilde : ''}</i><span>${esc(t)}</span></button>`).join('')}</div></div>`)
 // Encima de una ficha no lleva foto: se ve la de atrás.
 const encima = (i, dentro) => `<div class="velo${debajo ? '' : ' con-foto'}">${debajo ? '' : imagen(grande(i.ficha?.portada), i.ficha?.portada)}<div class="sube calificar">${dentro}</div></div>`
 const numeros = (accion, ps, on) => `<div class="nums" role="group" aria-label="Cuál">${ps.map((p) => `<button type="button" data-a="${accion}" data-x="${esc(p.id)}" aria-pressed="${p.id === on}" aria-label="${esc(p.nombre)}">${esc(p.n ?? p.nombre.replace(/^Temporada /, ''))}</button>`).join('')}</div>`
 const calificar = (i) => encima(i, `<h1>¿Qué te pareció?</h1><p class="suave" style="margin-top:6px">${esc(titulo(i))}${i.estado === 'abandonado' ? ', lo dropeaste' : ''}</p>
   ${estrellasDe(voto.n, i.uid, 'estrella')}<p class="palabra" aria-live="polite">${PALABRA[voto.n ?? 0]}</p>
-  ${voto.pregunta ? hastaCual(i) : ''}
+  ${queNo(i)}${voto.pregunta ? hastaCual(i) : ''}
   <label>Una nota para acordarte (opcional)<textarea id="opinion" maxlength="1000" placeholder="Qué te gustó, qué te aburrió…">${esc(voto.texto)}</textarea></label>
-  <button class="boton si lleno" data-a="guardar-voto"${voto.n || i.estrellas || voto.hasta ? '' : ' disabled'}>Guardar</button><button class="boton nada lleno" data-a="volver">Ahora no</button>`)
+  <button class="boton si lleno" data-a="guardar-voto"${voto.n || i.estrellas || voto.hasta || voto.motivos.length ? '' : ' disabled'}>Guardar</button><button class="boton nada lleno" data-a="volver">Ahora no</button>`)
 /** Al decir «ya lo vi» de algo con varias temporadas: hasta cuál. Viene puesta la última que quedó marcada. */
 function hastaCual(i) {
   if (!i.partes.length) return i.tipo === 'pelicula' || enLinea === false ? '' : '<p class="suave" style="margin-bottom:14px" role="status">Trayendo sus temporadas…</p>'
@@ -310,7 +313,7 @@ function hastaCual(i) {
 }
 function abrirVoto(uid, n, pregunta = false) {
   const i = datos.items.find((z) => z.uid === uid)
-  voto = { uid, n: n ?? i.estrellas, texto: i.opinion ?? '', pregunta, hasta: null }
+  voto = { uid, n: n ?? i.estrellas, texto: i.opinion ?? '', motivos: i.motivos ?? [], pregunta, hasta: null }
   location.hash = `${vista().v}/votar:${encodeURIComponent(uid)}`
 }
 /** Tras un cambio de estado: si quedó terminado o dropeado y sin nota, la pregunta. */
@@ -521,7 +524,7 @@ function contenido(x) {
   if (x.startsWith('estudio:')) return verEstudio(x.slice(8))
   if (x.startsWith('reco:')) { const r = recoDe(x.slice(5)); return r ? fichaReco(r) : '' }
   if (x.startsWith('foto:')) return verFoto(+x.slice(5))
-  if (x.startsWith('votar:')) { const z = de(6); if (z && voto.uid !== z.uid) voto = { uid: z.uid, n: z.estrellas, texto: z.opinion ?? '' }; return z ? calificar(z) : '' }
+  if (x.startsWith('votar:')) { const z = de(6); if (z && voto.uid !== z.uid) voto = { uid: z.uid, n: z.estrellas, texto: z.opinion ?? '', motivos: z.motivos ?? [] }; return z ? calificar(z) : '' }
   if (x.startsWith('vas:')) { const z = de(4); if (z && vas.uid !== z.uid) vas = { uid: z.uid, parte: null, n: '' }; return z ? enQueQuede(z) : '' }
   return i ? ficha(i) : ''
 }
@@ -617,11 +620,13 @@ const HACER = {
   'estado-l': (b) => { f.estado = b.dataset.x; f.q = ''; limite = 90 }, tipoR: (b) => { f.tipoR = b.dataset.x }, 'mas-lista': () => { limite += 120 },
   empezar: (b) => { const i = datos.items.find((z) => z.uid === b.dataset.u); if (i.tipo !== 'pelicula' && i.estado === 'pendiente') cambiar('estado', { uid: i.uid, estado: 'viendo' }); location.hash = `hoy/${encodeURIComponent(i.uid)}` },
   votar: (b) => abrirVoto(b.dataset.u, +b.dataset.x), estrella: (b) => { voto.n = +b.dataset.x }, volver: () => { history.back(); return false },
+  motivo: (b) => { const m = b.dataset.x; voto.motivos = voto.motivos.includes(m) ? voto.motivos.filter((x) => x !== m) : [...voto.motivos, m] },
   'voto-hasta': (b) => { voto.hasta = b.dataset.x },
   'guardar-voto': () => {
     const i = datos.items.find((z) => z.uid === voto.uid)
     if (voto.hasta) for (const m of marcasHasta(i.partes, i.vistas, voto.hasta)) cambiar('parte', { uid: i.uid, ...m })
-    if (voto.n) cambiar('calificar', { uid: voto.uid, estrellas: voto.n, opinion: voto.texto.trim() })
+    const motivos = conPegas(i) ? voto.motivos : []
+    if (voto.n || motivos.length) cambiar('calificar', { uid: voto.uid, estrellas: voto.n ?? null, opinion: voto.texto.trim(), motivos })
     avisar('Guardado'); history.back(); return false },
   'abrir-agregar': () => { Object.assign(nuevo, { nota: '', estado: 'pendiente', corrige: null }); resultados = null; hoja.previa = ''; location.hash = `${vista().v}/+` },
   corregir: (b) => { const i = datos.items.find((z) => z.uid === b.dataset.u); Object.assign(nuevo, { nota: i.nota, tipo: i.tipo ?? '', corrige: i.uid }); resultados = null; hoja.previa = ''; location.hash = `${vista().v}/+`; buscarNuevo() },

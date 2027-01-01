@@ -61,7 +61,7 @@ class Enviar(ctx: Context, p: WorkerParameters) : Worker(ctx, p) {
         val a = ajustes(applicationContext)
         val cola = a.getString("cola", "[]")!!
         if (cola == "[]") return Result.success()
-        if (pedir(applicationContext, "POST", "/api/sync", "{\"cambios\":$cola}").first != 200) return Result.retry()
+        if (pedir(applicationContext, "POST", "/api/sync", "{\"cambios\":$cola,\"ahora\":${System.currentTimeMillis()}}").first != 200) return Result.retry()
         // Si mientras tanto se anotó algo más, esa cola nueva ya programó su propio envío.
         if (a.getString("cola", "[]") == cola) a.edit().putString("cola", "[]").apply()
         return Result.success()

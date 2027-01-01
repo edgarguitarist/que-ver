@@ -246,11 +246,21 @@ export function rasgos(f) {
   return r
 }
 
+/** Lo que se puede marcar en «¿Qué no te gustó?»: [rasgo, texto]. La trama es de ese título y no dice nada de otros. */
+export const motivosDe = (f) => [['trama', 'La trama'], ...rasgos(f).map((r) => [r, r.startsWith('d:') ? `Los años ${+r.slice(2) < 2000 ? r.slice(4) : r.slice(2)}` : r.slice(2)])]
+
 /** Peso de cada rasgo: promedio de tus títulos frente a lo que es común en el fondo. Con pocos datos se acerca a 0. */
 export function perfil(mios, fondo) {
-  const suma = new Map(), n = new Map(), base = new Map()
+  const suma = new Map(), n = new Map(), base = new Map(), culpa = new Map()
   let total = 0, abs = 0
-  for (const { ficha, peso } of mios) {
+  for (const { ficha, peso, motivos } of mios) {
+    // Dijo qué no le gustó: pesa en contra solo eso, y de lo demás de ese título no se deduce nada.
+    if (motivos?.length) {
+      const w = Math.min(peso, -1.2)
+      abs -= w
+      for (const r of motivos) if (r !== 'trama') { culpa.set(r, (culpa.get(r) ?? 0) + w); suma.set(r, suma.get(r) ?? 0); n.set(r, (n.get(r) ?? 0) + 3) }
+      continue
+    }
     total += peso; abs += Math.abs(peso)
     for (const r of rasgos(ficha)) { suma.set(r, (suma.get(r) ?? 0) + peso); n.set(r, (n.get(r) ?? 0) + 1) }
   }
@@ -259,7 +269,7 @@ export function perfil(mios, fondo) {
   if (!abs) return p
   for (const [r, s] of suma) {
     const esperado = total * ((base.get(r) ?? 0) + 1) / (fondo.length + 2)
-    p.set(r, ((s - esperado) / Math.sqrt(abs)) * (n.get(r) / (n.get(r) + 2)))
+    p.set(r, ((s - esperado + (culpa.get(r) ?? 0)) / Math.sqrt(abs)) * (n.get(r) / (n.get(r) + 2)))
   }
   return p
 }

@@ -28,6 +28,9 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS alias (texto TEXT PRIMARY KEY, ref TEXT NOT NULL, tipo TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS descartes (ref TEXT PRIMARY KEY, creado INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS hechas (op TEXT PRIMARY KEY, creado INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS historial (n INTEGER PRIMARY KEY, uid TEXT NOT NULL, al INTEGER NOT NULL, cambio TEXT NOT NULL, antes TEXT);
+  CREATE INDEX IF NOT EXISTS historial_uid ON historial (uid, al);
+  CREATE TABLE IF NOT EXISTS fusiones (de TEXT PRIMARY KEY, a TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT NOT NULL);
 `)
 // Hasta la 1.0 el voto era -1, 1 o 2; ahora son estrellas de 1 a 5.
@@ -36,6 +39,7 @@ if (db.prepare("SELECT 1 FROM pragma_table_info('items') WHERE name = 'gusto'").
     UPDATE items SET estrellas = CASE gusto WHEN 2 THEN 5 WHEN 1 THEN 4 WHEN -1 THEN 2 END; ALTER TABLE items DROP COLUMN gusto; COMMIT`)
 }
 if (!db.prepare("SELECT 1 FROM pragma_table_info('items') WHERE name = 'en'").get()) db.exec('ALTER TABLE items ADD COLUMN en TEXT')
+if (!db.prepare("SELECT 1 FROM pragma_table_info('items') WHERE name = 'motivos'").get()) db.exec('ALTER TABLE items ADD COLUMN motivos TEXT')
 const q = {}
 const sql = (s) => (q[s] ??= db.prepare(s))
 const ajuste = (k) => sql('SELECT valor FROM ajustes WHERE clave = ?').get(k)?.valor
@@ -210,46 +214,103 @@ function duenioDe(ref, salvo) {
   const refs = new Set(ref.startsWith('a') ? saga(ref).refs : [ref])
   return sql('SELECT * FROM items WHERE ref IS NOT NULL AND uid <> ?').all(salvo ?? '').find((i) => refs.has(i.ref))
 }
-function marcarVistoTodo(uid, ref, hasta) {
-  const ps = partesDe(ref).filter((p) => p.estado === 'emitida'), corte = hasta ? ps.filter((p) => /^Temporada/.test(p.nombre)).slice(0, hasta).map((p) => p.id) : null
-  for (const p of ps) if (!corte || corte.includes(p.id)) sql('INSERT OR IGNORE INTO vistas VALUES (?,?)').run(uid, String(p.id))
-  const aire = partesDe(ref).find((p) => p.estado === 'en_emision')
-  if (aire && !hasta) sql('UPDATE items SET ep = ? WHERE uid = ?').run(aire.emitidos ?? 0, uid)
+/**
+ * Las temporadas como estaban cuando se hizo el cambio `c`: al repetir un «visto» de hace un mes no se marca lo que salió
+ * después.
+ */
+const partesEn = (ref, c) => partesDe(ref).flatMap((p) => (!c.partes ? [p] : c.partes[p.id] ? [{ ...p, estado: c.partes[p.id][0], emitidos: c.partes[p.id][1] }] : []))
+const item = (uid) => sql('SELECT * FROM items WHERE uid = ?').get(uid)
+const vistasDe = (uid) => sql('SELECT parte FROM vistas WHERE uid = ?').all(uid).map((v) => v.parte)
+function marcarVistoTodo(uid, partes) {
+  for (const p of partes) if (p.estado === 'emitida') sql('INSERT OR IGNORE INTO vistas VALUES (?,?)').run(uid, String(p.id))
+  const aire = partes.find((p) => p.estado === 'en_emision')
+  if (aire) sql('UPDATE items SET ep = ? WHERE uid = ?').run(aire.emitidos ?? 0, uid)
 }
-function marcarHasta(it, ref) {
+function marcarHasta(it, ref, partes) {
   const { uid } = it
-  const partes = partesDe(ref)
   if (!partes.length) return sql("UPDATE items SET estado = 'visto' WHERE uid = ?").run(uid)
-  const r = vistoHasta(partes, ref, sql('SELECT parte FROM vistas WHERE uid = ?').all(uid).map((v) => v.parte), it)
+  const r = vistoHasta(partes, ref, vistasDe(uid), it)
   for (const v of r.vistas) sql('INSERT OR IGNORE INTO vistas VALUES (?,?)').run(uid, v)
   sql('UPDATE items SET ep = ?, en = ?, estado = ? WHERE uid = ?').run(r.ep, r.en, r.estado, uid)
 }
+
+// ---------- Historial: gana el cambio que se hizo más tarde, no el que llega más tarde ----------
+// De cada cambio se guarda su hora y cómo estaba el título justo antes. Si llega uno atrasado (el celular sin red), se
+// vuelve a ese punto, se aplica en su sitio y se repiten los posteriores.
+const filasDe = (uid) => sql('SELECT * FROM historial WHERE uid = ? ORDER BY al, n').all(uid).map((h) => ({ ...h, cambio: JSON.parse(h.cambio), antes: h.antes && JSON.parse(h.antes) }))
+const apuntar = (uid, al, cambio) => sql('INSERT INTO historial (uid, al, cambio) VALUES (?,?,?)').run(uid, al, JSON.stringify(cambio))
+const foto = (uid) => { const it = item(uid); return it ? { ...it, vistas: vistasDe(uid) } : null }
+/** Deja el avance y la nota como en esa foto; sin foto, como recién anotado. Lo borrado vuelve entero. */
+function reponer(uid, f) {
+  if (f && !item(uid)) sql('INSERT INTO items (uid, nota, tipo, ref, candidatos, buscado, creado, cambiado) VALUES (?,?,?,?,?,?,?,?)').run(uid, f.nota, f.tipo, f.ref, f.candidatos, f.buscado, f.creado, f.cambiado)
+  const x = f ?? { estado: 'pendiente', ep: 0, en: null, estrellas: null, opinion: null, motivos: null, vistas: [] }
+  sql('UPDATE items SET estado = ?, ep = ?, en = ?, estrellas = ?, opinion = ?, motivos = ? WHERE uid = ?').run(x.estado, x.ep, x.en, x.estrellas, x.opinion, x.motivos ?? null, uid)
+  sql('DELETE FROM vistas WHERE uid = ?').run(uid)
+  for (const v of x.vistas) sql('INSERT INTO vistas VALUES (?,?)').run(uid, v)
+}
+const borrado = (uid, filas = filasDe(uid)) => filas.findLast((h) => h.cambio.op === 'borrar' && h.antes)
+function ejecutar({ n, uid, al, cambio: c }) {
+  // Se quitó en un lado y después se tocó en el otro: lo último fue tocarlo.
+  if (!item(uid) && c.op !== 'agregar') { const b = borrado(uid, filasDe(uid).filter((h) => h.n !== n && h.al <= al)); if (b) reponer(uid, b.antes) }
+  const antes = foto(uid)
+  c.al = al
+  if (antes?.ref && !c.partes && ['agregar', 'estado', 'parte', 'ep'].includes(c.op)) c.partes = Object.fromEntries(partesDe(antes.ref).map((p) => [p.id, [p.estado, p.emitidos]]))
+  OPS[c.op]?.(c)
+  sql('UPDATE items SET cambiado = MAX(cambiado, ?) WHERE uid = ?').run(al, uid)
+  sql('UPDATE historial SET cambio = ?, antes = ? WHERE n = ?').run(JSON.stringify(c), antes && JSON.stringify(antes), n)
+}
+function anotarCambio(c, al) {
+  const filas = filasDe(c.uid)
+  // Dos relojes que no van igual: nada pudo pasarle antes de anotarlo.
+  if (filas[0]?.cambio.op === 'agregar') al = Math.max(al, filas[0].al)
+  const n = Number(apuntar(c.uid, al, c).lastInsertRowid), luego = filas.filter((h) => h.al > al)
+  if (luego.length) reponer(c.uid, luego[0].antes)
+  for (const h of [{ n, uid: c.uid, al, cambio: c }, ...luego]) ejecutar(h)
+}
+
 // Lo recién anotado que resultó ser algo que ya tenías: la pantalla puede seguir usando el uid nuevo.
-const fusiones = new Map()
+const fusiones = new Map(sql('SELECT * FROM fusiones').all().map((f) => [f.de, f.a]))
 async function asignar(uid, ref, tipo) {
   const f = await traerFicha(ref, tipo)
-  const it = sql('SELECT * FROM items WHERE uid = ?').get(uid)
+  const it = item(uid)
   if (!it) return null
   sql('INSERT INTO alias VALUES (?,?,?) ON CONFLICT DO UPDATE SET ref = excluded.ref, tipo = excluded.tipo').run(normal(it.nota), f.ref, f.tipo)
   const otro = duenioDe(f.ref, uid)
-  if (otro) {
-    // Ya lo tenías (con otro nombre o por otra temporada): se queda el de antes, con lo visto de los dos.
-    enTransaccion(() => {
-      if (it.estado === 'visto') marcarHasta(otro, f.ref)
-      if (it.estado === 'viendo') OPS.estado({ uid: otro.uid, estado: 'viendo' })
-      sql('UPDATE items SET cambiado = ? WHERE uid = ?').run(Date.now(), otro.uid)
-      if (it.estrellas) sql('UPDATE items SET estrellas = ?, opinion = COALESCE(?, opinion) WHERE uid = ?').run(it.estrellas, it.opinion, otro.uid)
-      sql('DELETE FROM items WHERE uid = ?').run(uid)
-    })
-    fusiones.set(uid, otro.uid)
-    return { ...otro, yaEstaba: true }
-  }
   enTransaccion(() => {
+    let suyas = filasDe(uid)
+    if (suyas[0]?.cambio.op !== 'agregar') {
+      // Anotado antes de que hubiera historial: se escribe lo que se sabe.
+      const b = suyas[0]?.antes ?? it
+      apuntar(uid, it.creado, { op: 'agregar', uid, nota: it.nota, tipo: it.tipo, estado: b.estado })
+      if (b.ep) apuntar(uid, it.creado, { op: 'ep', uid, n: b.ep, parte: b.en })
+      if (b.estrellas) apuntar(uid, it.creado, { op: 'calificar', uid, estrellas: b.estrellas, opinion: b.opinion, motivos: b.motivos && JSON.parse(b.motivos) })
+      suyas = filasDe(uid).sort((a, b) => a.al - b.al || (b.cambio.op === 'agregar') - (a.cambio.op === 'agregar') || a.n - b.n)
+    }
+    // Ahora que se sabe qué es, se repite lo que se le hizo: un «visto» cuenta hasta la temporada elegida.
+    const destino = otro?.uid ?? uid
+    for (const h of suyas) { h.uid = h.cambio.uid = destino; delete h.cambio.partes; if (h.cambio.estado === 'visto') h.cambio.ref = f.ref }
+    if (otro) {
+      // Ya lo tenías (con otro nombre, por otra temporada o desde el otro aparato): queda uno, con lo de los dos en su orden.
+      const luego = filasDe(otro.uid).filter((h) => h.al > suyas[0].al)
+      if (luego.length) reponer(otro.uid, luego[0].antes)
+      sql('UPDATE historial SET uid = ? WHERE uid = ?').run(otro.uid, uid)
+      sql('DELETE FROM items WHERE uid = ?').run(uid); sql('DELETE FROM vistas WHERE uid = ?').run(uid)
+      fusiones.set(uid, otro.uid)
+      sql('INSERT OR REPLACE INTO fusiones VALUES (?,?)').run(uid, otro.uid)
+      for (const h of [...suyas, ...luego].sort((a, b) => a.al - b.al)) ejecutar(h)
+      return
+    }
     sql('UPDATE items SET ref = ?, tipo = ?, candidatos = NULL, buscado = ? WHERE uid = ?').run(f.ref, f.tipo, Date.now(), uid)
-    if (it.estado === 'visto') marcarHasta({ uid }, f.ref)
+    reponer(uid, null)
+    suyas.forEach(ejecutar)
+    // Lo anotó un aparato sin red y después se quitó en el otro: lo último fue quitarlo.
+    const saga_ = new Set(f.ref.startsWith('a') ? saga(f.ref).refs : [f.ref]), ultimo = suyas.at(-1).al
+    const q = sql("SELECT al, antes FROM historial WHERE uid <> ? AND al > ? AND antes IS NOT NULL AND cambio LIKE '{\"op\":\"borrar\"%' ORDER BY al").all(uid, ultimo).find((h) => saga_.has(JSON.parse(h.antes).ref))
+    if (q) anotarCambio({ op: 'borrar', uid }, q.al)
   })
-  if (!donde.has(f.ref)) mirarDonde(f)   // sin esperar: la pantalla pregunta por las temporadas, no por las plataformas
-  return sql('SELECT * FROM items WHERE uid = ?').get(uid)
+  const queda = item(otro?.uid ?? uid)
+  if (queda && !donde.has(f.ref)) mirarDonde(f)   // sin esperar: la pantalla pregunta por las temporadas, no por las plataformas
+  return queda && otro ? { ...queda, yaEstaba: true } : queda ?? null
 }
 let identificando = null
 function identificarPendientes() {
@@ -271,48 +332,56 @@ const ESTADOS = new Set(['pendiente', 'viendo', 'visto', 'abandonado'])
 const TIPOS = new Set(['anime', 'pelicula', 'serie'])
 const texto = (x, max = 200) => { if (typeof x !== 'string' || !x.trim() || x.length > max) throw new Error('Texto no válido'); return x.trim() }
 const OPS = {
-  agregar({ uid, nota, tipo, estado, ref }) {
+  agregar(c) {
+    const { uid, nota, tipo, estado, ref, al } = c
     texto(uid, 60)
     if (ref != null && !/^(a\d+|tt\d+)$/.test(ref)) throw new Error('Ref no válida')
-    sql('INSERT OR IGNORE INTO items (uid, nota, tipo, estado, creado, cambiado) VALUES (?,?,?,?,?,?)')
-      .run(uid, texto(nota), TIPOS.has(tipo) ? tipo : null, ESTADOS.has(estado) ? estado : 'pendiente', Date.now(), Date.now())
+    const nuevo = sql('INSERT OR IGNORE INTO items (uid, nota, tipo, estado, creado, cambiado) VALUES (?,?,?,?,?,?)')
+      .run(uid, texto(nota), TIPOS.has(tipo) ? tipo : null, ESTADOS.has(estado) ? estado : 'pendiente', al, al).changes
+    // Anotar otra vez algo que ya está le suma lo que se diga; «quiero verlo» no borra lo visto.
+    if (!nuevo) { if (estado && estado !== 'pendiente') OPS.estado({ ...c, ref: ref ?? item(uid).ref }); return }
     // Elegido de la lista de resultados: no hay nada que adivinar.
     if (ref) sql('INSERT INTO alias VALUES (?,?,?) ON CONFLICT DO UPDATE SET ref = excluded.ref, tipo = excluded.tipo').run(normal(nota), ref, TIPOS.has(tipo) ? tipo : 'anime')
   },
-  estado({ uid, estado }) {
+  estado(c) {
+    const { uid, estado, ref } = c
     if (!ESTADOS.has(estado)) throw new Error('Estado no válido')
-    const it = sql('SELECT * FROM items WHERE uid = ?').get(uid)
+    const it = item(uid)
     if (!it) return
     if (estado === 'pendiente') { sql('DELETE FROM vistas WHERE uid = ?').run(uid); sql('UPDATE items SET ep = 0, en = NULL WHERE uid = ?').run(uid) }
-    if (estado === 'visto' && it.ref) marcarVistoTodo(uid, it.ref)
+    // Con `ref`, lo dijo al elegir un título: cuenta hasta esa temporada. Sin él, es el botón de la ficha: todo.
+    if (estado === 'visto' && it.ref && ref) return marcarHasta(it, ref, partesEn(it.ref, c))
+    if (estado === 'visto' && it.ref) marcarVistoTodo(uid, partesEn(it.ref, c))
     if (estado === 'viendo' && it.ref) {
-      const vs = sql('SELECT parte FROM vistas WHERE uid = ?').all(uid).map((v) => v.parte), r = reabrir(partesDe(it.ref), vs, it.ep, it.en)
+      const vs = vistasDe(uid), r = reabrir(partesEn(it.ref, c), vs, it.ep, it.en)
       for (const v of vs) if (!r.vistas.includes(v)) sql('DELETE FROM vistas WHERE uid = ? AND parte = ?').run(uid, v)
       sql('UPDATE items SET ep = ?, en = ? WHERE uid = ?').run(r.ep, r.en, uid)
     }
     sql('UPDATE items SET estado = ? WHERE uid = ?').run(estado, uid)
   },
-  parte({ uid, parte, vista }) {
-    const it = sql('SELECT * FROM items WHERE uid = ?').get(uid)
+  parte(c) {
+    const { uid, parte, vista } = c, it = item(uid)
     if (!it) return
-    const r = marcarParte(it, it.ref ? partesDe(it.ref) : [], sql('SELECT parte FROM vistas WHERE uid = ?').all(uid).map((v) => v.parte), String(parte), !!vista)
+    const r = marcarParte(it, it.ref ? partesEn(it.ref, c) : [], vistasDe(uid), String(parte), !!vista)
     if (vista) sql('INSERT OR IGNORE INTO vistas VALUES (?,?)').run(uid, texto(String(parte), 20))
     else sql('DELETE FROM vistas WHERE uid = ? AND parte = ?').run(uid, String(parte))
     sql('UPDATE items SET ep = ?, en = ?, estado = ? WHERE uid = ?').run(r.ep, r.en, r.estado, uid)
   },
-  ep({ uid, n, parte }) {
+  ep(c) {
+    const { uid, n, parte } = c
     if (!Number.isInteger(n) || n < 0 || n > 5000) throw new Error('Capítulo no válido')
-    const it = sql('SELECT * FROM items WHERE uid = ?').get(uid)
+    const it = item(uid)
     if (!it) return
-    const ps = it.ref ? partesDe(it.ref) : [], vs = sql('SELECT parte FROM vistas WHERE uid = ?').all(uid).map((v) => v.parte)
+    const ps = it.ref ? partesEn(it.ref, c) : [], vs = vistasDe(uid)
     // Las versiones anteriores de la app no dicen de qué temporada es el capítulo: es de la que mostraban.
     // Si todavía no se conocen sus temporadas, se recuerda la que dijo.
     const en = ps.some((p) => p.id === parte) || (!ps.length && typeof parte === 'string' && parte.length < 20) ? parte : enQueVas(it, ps, vs).sigue
     sql('UPDATE items SET ep = ?, en = ?, estado = ? WHERE uid = ?').run(n, en, parte && !n ? 'viendo' : segunEp(ps, vs, n, en), uid)
   },
-  calificar({ uid, estrellas, opinion }) {
+  calificar({ uid, estrellas, opinion, motivos }) {
     if (estrellas !== null && ![1, 2, 3, 4, 5].includes(estrellas)) throw new Error('Calificación no válida')
-    sql('UPDATE items SET estrellas = ?, opinion = ? WHERE uid = ?').run(estrellas, opinion?.trim() ? texto(opinion, 1000) : null, uid)
+    if (motivos != null && (!Array.isArray(motivos) || motivos.length > 40 || !motivos.every((m) => typeof m === 'string' && m.length < 120 && /^([gted]:.|trama$)/.test(m)))) throw new Error('Motivo no válido')
+    sql('UPDATE items SET estrellas = ?, opinion = ?, motivos = ? WHERE uid = ?').run(estrellas, opinion?.trim() ? texto(opinion, 1000) : null, motivos?.length ? JSON.stringify(motivos) : null, uid)
   },
   borrar({ uid }) { sql('DELETE FROM items WHERE uid = ?').run(uid); sql('DELETE FROM vistas WHERE uid = ?').run(uid) },
   renombrar({ uid, nota, tipo }) { sql('UPDATE items SET nota = ?, tipo = ?, candidatos = NULL, buscado = NULL WHERE uid = ? AND ref IS NULL').run(texto(nota), TIPOS.has(tipo) ? tipo : null, uid) },
@@ -322,19 +391,36 @@ const OPS = {
   },
   descartar({ ref }) { sql('INSERT OR IGNORE INTO descartes VALUES (?,?)').run(texto(ref, 20), Date.now()) },
 }
-/** Cada operación lleva un id propio: si el celular la manda dos veces, la segunda no hace nada. */
-async function aplicar(cambios) {
+/**
+ * Cada operación lleva un id propio: si el celular la manda dos veces, la segunda no hace nada. Y la hora en que se hizo
+ * (`al`), que decide quién gana; `ahora` es el reloj de quien manda, para corregirlo si va mal.
+ */
+async function aplicar(cambios, ahora) {
   if (!Array.isArray(cambios) || cambios.length > 2000) throw new Error('Lista de cambios no válida')
-  const errores = []
-  for (const c of cambios) {
-    if (typeof c?.op !== 'string' || typeof c.id !== 'string' || sql('SELECT 1 FROM hechas WHERE op = ?').get(c.id)) continue
-    if (fusiones.has(c.uid)) c.uid = fusiones.get(c.uid)
+  const errores = [], ya = Date.now()
+  // shortcut: menos de un minuto de diferencia no se corrige (es lo que tarda la red); con el reloj muy mal, dos envíos pueden cruzarse por segundos.
+  const desfase = Number.isFinite(ahora) && Math.abs(ya - ahora) > 6e4 ? ya - ahora : 0
+  for (const { id, ...c } of cambios) {
+    if (typeof c?.op !== 'string' || typeof id !== 'string' || sql('SELECT 1 FROM hechas WHERE op = ?').get(id)) continue
+    const era = c.uid, al = c.al = Number.isFinite(c.al) ? Math.min(ya, Math.round(c.al + desfase)) : ya   // las versiones de antes no mandan la hora
+    while (fusiones.has(c.uid)) c.uid = fusiones.get(c.uid)
+    delete c.partes
     try {
-      if (c.op === 'identificar') await asignar(c.uid, c.ref, c.tipo)
-      else if (Object.hasOwn(OPS, c.op)) enTransaccion(() => { OPS[c.op](c); if (c.uid) sql('UPDATE items SET cambiado = ? WHERE uid = ?').run(Date.now(), c.uid) })
-      else throw new Error('Operación desconocida')
-      sql('INSERT OR IGNORE INTO hechas VALUES (?,?)').run(c.id, Date.now())
-    } catch (e) { errores.push({ id: c.id, op: c.op, error: e.message, reintentar: c.op === 'identificar' }) }
+      if (c.op === 'identificar') {
+        // Si ya se juntó con otro título, o después se eligió otra ficha, esto llega tarde.
+        if (era === c.uid && !filasDe(c.uid).some((h) => h.cambio.op === 'identificar' && h.al > al)) { const it = await asignar(c.uid, c.ref, c.tipo); if (it) apuntar(it.uid, al, { op: 'identificar', uid: it.uid, ref: c.ref }) }
+      } else if (c.op === 'plataformas') { if (al >= (+ajuste('plataformasAl') || 0)) { OPS.plataformas(c); ponerAjuste('plataformasAl', al) } }
+      else if (c.op === 'descartar') OPS.descartar(c)
+      else if (Object.hasOwn(OPS, c.op)) {
+        if (c.op !== 'agregar' && !item(c.uid)) {
+          // Quitado: el cambio entra en su historial, y solo lo trae de vuelta si es posterior. Si se volvió a anotar, va para ese.
+          const b = borrado(c.uid), otro = b?.antes.ref && duenioDe(b.antes.ref)?.uid
+          c.uid = !b ? null : !otro ? c.uid : al > b.al ? otro : null
+        }
+        if (c.uid) enTransaccion(() => anotarCambio(c, al))
+      } else throw new Error('Operación desconocida')
+      sql('INSERT OR IGNORE INTO hechas VALUES (?,?)').run(id, ya)
+    } catch (e) { errores.push({ id, op: c.op, error: e.message, reintentar: c.op === 'identificar' }) }
   }
   recosAl = 0
   return errores
@@ -362,7 +448,7 @@ function estadoCompleto() {
     const partes = it.ref ? partesDe(it.ref) : []
     const vs = (vistas.get(it.uid) ?? []).map((v) => v.parte)
     return {
-      uid: it.uid, nota: it.nota, tipo: it.tipo, estrellas: it.estrellas, opinion: it.opinion, creado: it.creado, cambiado: it.cambiado, ref: it.ref,
+      uid: it.uid, nota: it.nota, tipo: it.tipo, estrellas: it.estrellas, opinion: it.opinion, motivos: it.motivos ? JSON.parse(it.motivos) : [], creado: it.creado, cambiado: it.cambiado, ref: it.ref,
       candidatos: it.candidatos ? JSON.parse(it.candidatos) : null, buscado: !!it.buscado, base: { estado: it.estado, ep: it.ep, en: it.en },
       ficha: breve(fichas.get(it.ref)), partes, vistas: vs, ...enQueVas(it, partes, vs),
     }
@@ -375,8 +461,11 @@ let fondoCache = null
 const catalogo = () => (fondoCache ??= sql('SELECT datos FROM catalogo').all().map((r) => JSON.parse(r.datos)))
 // Dos perfiles: que te guste la comedia romántica en anime no dice nada de las películas que buscas.
 const mundo = (f) => (f.tipo === 'anime' ? 'anime' : 'cine')
+/** «Paso» enseña un poco: no es que no le guste, pero algo de eso no le llama. */
+const PASO = -0.3
+const pasados = () => { const r = new Set(sql('SELECT ref FROM descartes').all().map((x) => x.ref)); return catalogo().filter((f) => r.has(f.ref)) }
 const perfilActual = (items) => Object.fromEntries(['anime', 'cine'].map((m) => [m, perfil(
-  items.filter((i) => i.ficha && mundo(i.ficha) === m).map((i) => ({ ficha: i.ficha, peso: pesoGusto(i) })),
+  [...items.filter((i) => i.ficha && mundo(i.ficha) === m).map((i) => ({ ficha: i.ficha, peso: pesoGusto(i), motivos: i.motivos })), ...pasados().filter((f) => mundo(f) === m).map((ficha) => ({ ficha, peso: PASO }))],
   catalogo().filter((f) => mundo(f) === m),
 )]))
 
@@ -388,7 +477,8 @@ function puntuarNuevos(fuente, esContinuacion = (f) => (f.saga ?? []).some((s) =
   // Voz de la comunidad: «a quien le gustó X le gustó Y», pesada por lo que a ti te pareció X.
   const eco = new Map()
   for (const i of items) {
-    const w = pesoGusto(i), rs = fichas.get(i.ref)?.recos ?? []
+    // Si no le gustó por un actor o por la época, no hay por qué alejarse de las parecidas.
+    const w = i.motivos.length && !i.motivos.some((m) => /^([gt]:|trama)/.test(m)) ? 0 : pesoGusto(i), rs = fichas.get(i.ref)?.recos ?? []
     const max = Math.max(1, ...rs.map(([, r]) => r))
     for (const [ref, r] of rs) { const e = eco.get(ref) ?? { s: 0, de: null, m: 0 }; const x = w * (r / max); e.s += x; if (x > e.m) { e.m = x; e.de = i.ficha.titulo } eco.set(ref, e) }
   }
@@ -450,6 +540,7 @@ function revisar({ fuerza = false } = {}) {
       if (f) guardarFicha(f)
     }
     if (fuerza || Date.now() - (+ajuste('catalogado') || 0) > 7 * DIA) await actualizarCatalogo()
+    else await ampliarCatalogo()
     // Lo que seguías capítulo a capítulo y ya terminó pasa a visto.
     for (const it of sql('SELECT * FROM items WHERE ep > 0 AND ref IS NOT NULL').all()) {
       const vs = sql('SELECT parte FROM vistas WHERE uid = ?').all(it.uid).map((v) => v.parte)
@@ -461,16 +552,32 @@ function revisar({ fuerza = false } = {}) {
     recosAl = 0
   })().catch((e) => console.error('revisar', e.message)).finally(() => { revisando = null }))
 }
-async function actualizarCatalogo() {
+/** Los anime que la gente recomienda a partir de los de la lista, del más repetido al menos. */
+function recomendados() {
   const votos = new Map()
   for (const { ref } of sql('SELECT ref FROM items WHERE ref IS NOT NULL').all()) for (const [r, n] of fichas.get(ref)?.recos ?? []) votos.set(r, (votos.get(r) ?? 0) + Math.log1p(n))
-  const mejores = [...votos].sort((a, b) => b[1] - a[1]).slice(0, 400).map(([r]) => r)
+  return [...votos].sort((a, b) => b[1] - a[1]).map(([r]) => r)
+}
+/** Lo que traen los anotados desde la última vez entra enseguida, sin esperar a la renovación semanal. */
+let ampliando = null
+const pedidos = new Set()
+function ampliarCatalogo() {
+  const ya = new Set(catalogo().map((f) => f.ref)), faltan = recomendados().filter((r) => !ya.has(r) && !pedidos.has(r)).slice(0, 50)
+  if (!faltan.length) return
+  return (ampliando ??= F.animes(faltan).then((l) => {
+    faltan.forEach((r) => pedidos.add(r))
+    enTransaccion(() => { for (const f of l) sql('INSERT OR REPLACE INTO catalogo VALUES (?,?)').run(f.ref, JSON.stringify(f)) })
+    fondoCache = null; recosAl = 0
+  }).catch((e) => console.error('ampliar', e.message)).finally(() => { ampliando = null }))
+}
+async function actualizarCatalogo() {
+  const mejores = recomendados().slice(0, 800)
   const [an, ci] = await Promise.all([F.animes(mejores), F.catalogoCine()])
   // La animación japonesa ya viene de AniList: aquí saldría repetida.
   const lista = [...an, ...ci.filter((f) => !(f.pais?.includes('Japan') && f.generos.includes('Animación')))]
   if (!lista.length) return
   enTransaccion(() => {
-    db.exec('DELETE FROM catalogo')
+    db.exec('DELETE FROM catalogo WHERE ref NOT IN (SELECT ref FROM descartes)')   // de lo que pasó también se aprende
     for (const f of lista) sql('INSERT OR REPLACE INTO catalogo VALUES (?,?)').run(f.ref, JSON.stringify(f))
   })
   fondoCache = null
@@ -500,10 +607,11 @@ export const servidor = http.createServer(async (req, res) => {
     if (req.headers['x-que-ver'] && req.headers['x-que-ver'] !== ID) return responder(req, res, 421, { error: 'Este no es tu servidor' })
     if (url.pathname === '/api/hola') return responder(req, res, 200, { nombre: os.hostname() })
     if (req.method === 'POST' && url.pathname === '/api/sync') {
-      const { cambios } = await cuerpoDe(req)
-      const errores = await aplicar(cambios)
+      const { cambios, ahora } = await cuerpoDe(req)
+      const errores = await aplicar(cambios, ahora)
       // Con pocas notas nuevas da tiempo a responder ya identificadas; si tarda, la pantalla vuelve a preguntar.
       await Promise.race([identificarPendientes(), new Promise((r) => setTimeout(r, 8000))])
+      ampliarCatalogo()
       return responder(req, res, 200, { errores, fusiones: Object.fromEntries(fusiones), ...estadoCompleto() })
     }
     if (req.method === 'POST' && url.pathname === '/api/revisar') { await cuerpoDe(req); revisar({ fuerza: true }); return responder(req, res, 202, { ok: true }) }
@@ -537,7 +645,7 @@ export const servidor = http.createServer(async (req, res) => {
     if (!res.headersSent) responder(req, res, e.codigo ?? (e instanceof SyntaxError || /no válid/.test(e.message) ? 400 : 502), { error: e.message })
   }
 })
-export { db, pistasDe, revisar, identificarPendientes, estadoCompleto, buscar, asignar }
+export { aplicar, db, pistasDe, revisar, identificarPendientes, estadoCompleto, buscar, asignar }
 
 if (process.argv[1] === import.meta.filename || process.env.pm_id !== undefined) {
   servidor.listen(PUERTO, () => console.log(`Qué ver en http://localhost:${PUERTO}`))
