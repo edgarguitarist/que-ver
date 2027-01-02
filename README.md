@@ -65,7 +65,7 @@ Los capítulos de esa carpeta aparecen en la ficha de cada título y en «En tu 
 mira cada dos minutos, también en subcarpetas; lo que se está bajando espera a estar completo. Los videos se envían tal
 cual, sin convertir: los HEVC dependen de que el aparato los abra. Para los subtítulos que vienen dentro de un MKV hace
 falta [ffmpeg](https://ffmpeg.org). Con `TRADUCTOR`, los que solo están en inglés se traducen y quedan al lado del video
-como `.es.srt`; es cualquier programa que acepte `entrada.srt --salida salida.srt`. También vale poner ahí tu propio `.srt`.
+como `.es.auto.srt`; es cualquier programa que acepte `entrada.srt --salida salida.srt`. También vale poner ahí tu propio `.srt`.
 
 **Es para una red de casa**: no tiene usuarios ni contraseña, y cualquiera en tu wifi puede ver y cambiar la lista, y ver los videos de esa carpeta. No
 abras el puerto a internet.

@@ -196,11 +196,15 @@ const guardarVideo = (x) => sql('INSERT INTO videos VALUES (?,?,?) ON CONFLICT D
 const revisarVideos = () => CARPETA && (mirandoVideos ??= (async () => {
   const m = new Map()
   if (!videos.size) videos = m   // la primera vez, con el disco ocupado, tarda: se ve lo que ya se revisó
-  for (const x of await V.recorrer(CARPETA)) {
+  for (let x of await V.recorrer(CARPETA)) {
     x.id = createHash('sha1').update(path.relative(CARPETA, x.ruta)).digest('hex').slice(0, 12); x.firma = `${x.tam}:${x.mtime}`
-    const g = sql('SELECT datos FROM videos WHERE id = ? AND firma = ?').get(x.id, x.firma)
-    if (g) Object.assign(x, JSON.parse(g.datos), { listo: true })
+    const g = sql('SELECT datos FROM videos WHERE id = ? AND firma = ?').get(x.id, x.firma), y = videos.get(x.id)
+    // El mismo de la pasada anterior: puede que ahora mismo se estén haciendo sus subtítulos.
+    if (y?.listo && y.firma === x.firma) x = Object.assign(y, { lado: x.lado })
+    else if (g) Object.assign(x, JSON.parse(g.datos), { listo: true })
     else if (await V.completo(x).catch(() => false)) { x.cab = /\.(mkv|webm)$/i.test(x.ruta) ? await V.pistasMkv(x.ruta) : null; x.listo = true; guardarVideo(x) }
+    // Los que pongas al lado del video cuentan aunque lleguen después, y van antes que los traducidos aquí.
+    if (x.listo && x.lado) x.sub = x.lado.auto ? 'auto' : 'es'
     m.set(x.id, x)
   }
   videos = m
@@ -223,9 +227,8 @@ const prepararSubs = () => (preparando ??= (async () => {
   for (let x; (x = [...videos.values()].find((v) => v.listo && v.sub === undefined && !fallo.has(v.id)));) {
     try {
       const s = V.subtituloDe(x.cab)
-      if (await V.alLado(x.ruta)) x.sub = 'es'
       // Con audio en español no hace falta traducir; y de un MP4 no se sabe si los lleva pegados a la imagen.
-      else if (!x.cab || (!s?.es && V.audiosDe(x.cab).some(V.esEspanol))) x.sub = ''
+      if (!x.cab || (!s?.es && V.audiosDe(x.cab).some(V.esEspanol))) x.sub = ''
       else if (!s) x.sub = 'no'
       else {
         fs.mkdirSync(SUBS, { recursive: true })
@@ -240,7 +243,7 @@ const prepararSubs = () => (preparando ??= (async () => {
             await correr(TRADUCTOR[0], [...TRADUCTOR.slice(1), de, '--salida', a])
             l = V.leerSubtitulo(fs.readFileSync(a, 'utf8')).map((c) => ({ ...c, arriba: arriba.has(`${c.de}|${c.a}`) })); x.sub = 'auto'
             // También al lado del video, para verlo con otro reproductor. Nunca encima de uno que ya exista.
-            try { fs.writeFileSync(x.ruta.replace(/\.[^.]+$/, '.es.srt'), V.aSrt(l), { flag: 'wx' }) } catch (e) { console.error('subtítulos', e.message) }
+            try { fs.writeFileSync(x.ruta.replace(/\.[^.]+$/, '.es.auto.srt'), V.aSrt(l), { flag: 'wx' }) } catch (e) { console.error('subtítulos', e.message) }
           } finally { fs.rmSync(de, { force: true }); fs.rmSync(a, { force: true }) }
         }
         if (l.length) fs.writeFileSync(path.join(SUBS, `${x.id}.vtt`), V.aVtt(l))
@@ -250,9 +253,9 @@ const prepararSubs = () => (preparando ??= (async () => {
   }
 })().finally(() => { preparando = null }))
 async function paraReproducir(x) {
-  const lado = await V.alLado(x.ruta).catch(() => null), vtt = path.join(SUBS, `${x.id}.vtt`), as = V.audiosDe(x.cab)
+  const lado = x.lado && path.join(path.dirname(x.ruta), x.lado.archivo), vtt = path.join(SUBS, `${x.id}.vtt`), as = V.audiosDe(x.cab)
   return {
-    sub: x.sub ?? null, vtt: lado ? V.aVtt(V.leerSubtitulo(fs.readFileSync(lado, 'utf8'))) : fs.existsSync(vtt) ? fs.readFileSync(vtt, 'utf8') : null,
+    sub: x.sub ?? null, vtt: lado && fs.existsSync(lado) ? V.aVtt(V.leerSubtitulo(fs.readFileSync(lado, 'utf8'))) : fs.existsSync(vtt) ? fs.readFileSync(vtt, 'utf8') : null,
     audio: V.audioPreferido(as), audios: as.map((a) => ({ idioma: a.idioma, nombre: a.nombre, suena: !/^A_(E?AC3|DTS|TRUEHD)/.test(a.codec) })),
   }
 }

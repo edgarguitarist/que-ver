@@ -79,7 +79,7 @@ Inventario de animes, películas y series de Edgar. Qué hace y cómo está arma
 - **En la app el reproductor es otra pantalla** (`Cine.kt`), servida por la PC: desde la página segura de la app Android bloquea el video
   sin cifrar, también con el contenido mixto permitido (comprobado en WebView 113). Ahí no hay puente nativo.
 - El reproductor se pinta una sola vez (`REPRODUCTOR`): todo lo demás se cambia por dentro, o se cortaría el video.
-- Los subtítulos en español se traducen aquí del inglés y dicen que son traducidos. No bajarlos de índices de copias.
+- Los subtítulos en español se traducen aquí del inglés, se guardan como `.es.auto.srt` y dicen que son traducidos; uno puesto a mano va antes (`alLado`). No bajarlos de índices de copias.
 
 ## Servidor
 
